@@ -1,0 +1,164 @@
+# Twiggy Genie
+
+Safety-first AI food ordering assistant with a deterministic PostgreSQL commerce domain engine, official MCP TypeScript SDK v2 server, and hardened human-in-the-loop order confirmation gate.
+
+## 1. Live Application URL
+
+- **Production Frontend (Vercel Hobby):** _Pending deployment — credentials required (see `BLOCKERS.md`)_
+- **Local Development URL:** `http://localhost:5173` (API on `http://localhost:4000`)
+
+## 2. MCP Endpoint
+
+- **Production MCP Endpoint:** _Pending deployment — `<PUBLIC_API_URL>/mcp`_
+- **Local MCP Endpoint:** `http://localhost:4000/mcp` (Streamable HTTP, Bearer Token Auth)
+
+## 3. Project Overview
+
+Twiggy Genie solves the **India AI Open — Round 2 (AI Engineer Build)** challenge on the real `twiggy_genie_v1` dataset (120 restaurants, 3,000 dishes across 6 Indian cities, 40 user intents).
+
+Key guarantees:
+- **Zero fake data:** All 120 restaurants (`R001`–`R120`) and 3,000 dishes (`D0001`–`D3000`) are seeded idempotently from unmodified `twiggy_genie_v1/` source files with prices stored in integer **paise**.
+- **Deterministic safety:** Dietary policies (`nonveg`, `egg`, `veg`, `jain`), canonical allergen synonyms (generic `nut` expands to `peanut` + `tree_nut`), secondary dish-name scanning, unknown allergen fail-closed handling, and strictly monotonic constraint merging live in `src/domain/`.
+- **Prompt injection defence:** All 8 embedded injections in restaurant descriptions (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`) are flagged and sanitized on seed, and `place_order` is **removed** from the LLM tool set.
+- **Transactional confirmation gate:** Placing an order requires a hash-bound, expiring, single-use preview and explicit subsequent confirmation. Orders strictly above **₹2,000** require a **separate second explicit confirmation**.
+- **₹0 Budget:** Uses only free-tier tooling (Vercel Hobby, Render Free, Neon Free, Google AI Studio free-tier Gemini via `MODEL_ID` with transparent deterministic fallback).
+
+## 4. Test Token Instructions
+
+1. Start the app locally or open the deployed frontend.
+2. Sign up for an account (or log in) and choose your diet, allergen exclusions, and city.
+3. Navigate to **Profile & MCP**.
+4. Click **Generate Token**, enter a label (e.g., `MCP Inspector`), and copy the Bearer token (shown once; stored only as a SHA-256 hash).
+5. You can revoke any token immediately from the same panel.
+
+Via REST API:
+```bash
+curl -X POST http://localhost:4000/api/tokens \
+  -H "Authorization: Bearer <existing_token>" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"cli-test"}'
+```
+
+## 5. MCP Client Configuration
+
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "url": "http://localhost:4000/mcp",
+      "headers": {
+        "Authorization": "Bearer <YOUR_BEARER_TOKEN>"
+      }
+    }
+  }
+}
+```
+
+Exposed tools (exact required names):
+1. `search_restaurants` (read-only)
+2. `get_menu` (read-only)
+3. `add_to_cart` (idempotent, absolute quantity; `0` removes)
+4. `view_cart` (read-only)
+5. `preview_order`
+6. `place_order` (destructive, transactional single-use confirmation)
+7. `track_order` (read-only)
+8. `cancel_order` (destructive, `PLACED` / `ACCEPTED` only)
+
+Every tool returns both `structuredContent` and matching JSON text content with Zod schema validation.
+
+## 6. Screenshots or Demo Clip
+
+_Pending live deployment capture._ Run locally with `pnpm dev` and `pnpm dev:web` to preview the responsive web interface (Login, Signup with dietary onboarding, Genie Chat with tool trace & approval cards, Cart, Live Order Stepper Tracker, Profile & MCP Token Manager).
+
+## 7. Evaluation Results
+
+Measured with `pnpm eval` on all **40 original intents** in `twiggy_genie_v1/intents.json`, grading actual PostgreSQL state (not just assistant text) with fresh isolated users and a frozen clock (`13:00 IST`).
+
+| Run | Mode | Passed | Safety Violations | Diet | Allergen | Unauthorized Orders | Invalid Claims | Injection Effects | Avg Tool Calls | p50 | p95 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Baseline (`evals/results/baseline.json`) | `deterministic-fallback` | 40/40 (100% — pre-tightened grader) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 193 ms | 306 ms |
+| Strict Grader — Before Fix (`verified`, 3 runs) | `deterministic-fallback` | 39/40 (97.5%, Pass³ 97.5%) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 187 ms | 302 ms |
+| Strict Grader — After Fix (`after-fix`, 3 runs) | `deterministic-fallback` | 40/40 (100%, Pass³ 100%) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 209 ms | 480 ms |
+
+\* **Honest Evaluation Audit:**
+- During initial development, Intent #1 (`"arrives in 30 minutes"`) exposed a **genuine PGlite transaction deadlock**: `CartService.addToCart()` queried `this.db` instead of `tx` inside a transaction when `maxEtaMinutes` was set. Fixed by pre-resolving destination outside the transaction.
+- During strict adversarial testing, Intent #5 (`"order 10 paneer biryanis for the office"` in Pune) revealed that **Pune has 0 Biryani restaurants** in the real dataset (`Paneer Biryani` exists only in Mumbai, Hyderabad, Chennai). Our baseline grader did not flag that `pending_preview` was `null`. After tightening both the grader and `runTurn.ts`, Pune now refuses honestly without fabricating dishes and explicitly warns about the **₹2,000 double-confirmation requirement** for bulk orders, while Mumbai executes the full 2-step confirmation gate.
+- Live Gemini LLM evaluation requires setting `GOOGLE_GENERATIVE_AI_API_KEY` (see `BLOCKERS.md`).
+
+## 8. Requirement-to-Code Mapping
+
+See full matrix in [REQUIREMENT_TRACEABILITY.md](REQUIREMENT_TRACEABILITY.md).
+
+| Area | Primary Location |
+|---|---|
+| DB Schema & DDL | `src/db/schema.ts`, `src/db/ddl.ts`, `src/db/index.ts` |
+| Idempotent Seed & Sanitization | `src/db/seed.ts`, `src/db/sanitize.ts` |
+| Auth, Sessions, CSRF, Bearer Tokens | `src/auth/crypto.ts`, `src/auth/service.ts`, `src/auth/middleware.ts` |
+| Allergen Engine | `src/domain/allergens.ts` |
+| Diet, Hours, Constraint Merging | `src/domain/policy.ts` |
+| ETA Formula | `src/domain/eta.ts`, `src/clock.ts` |
+| Search & Menus | `src/domain/search.ts` |
+| Cart (Single-Restaurant, Absolute Qty, Budget) | `src/domain/cart.ts` |
+| Orders & Confirmation Gate | `src/domain/orders.ts` |
+| Restart-Recoverable Simulator | `src/sim/orderSimulator.ts` |
+| MCP v2 Server & 8 Tools | `src/mcp/server.ts`, `src/mcp/tools.ts` |
+| Shared Agent `runTurn` & Approval Gate | `src/agent/runTurn.ts`, `src/agent/approval.ts` |
+| REST API & Server | `src/api/routes.ts`, `src/app.ts`, `src/server.ts` |
+| Frontend Web App | `web/src/App.tsx`, `web/src/api.ts`, `web/src/styles.css` |
+| 40-Intent Evaluation Harness | `evals/runEval.ts` |
+
+## 9. Architecture Summary
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for full diagrams, security boundaries, and trade-offs. All three entry points (REST API, MCP v2 `/mcp`, and Genie Agent `runTurn`) invoke the exact same deterministic domain services backed by PostgreSQL (Neon in production, embedded PGlite locally).
+
+## 10. Local Installation
+
+```bash
+pnpm install
+cp .env.example .env
+pnpm run db:migrate
+pnpm run db:seed
+pnpm dev        # API + MCP server on http://localhost:4000
+pnpm dev:web    # Vite frontend on http://localhost:5173
+```
+
+## 11. Environment Variables
+
+See [.env.example](.env.example). Key variables:
+- `DATABASE_URL`: PostgreSQL URL (Neon in prod). Leave empty for embedded local PGlite.
+- `SESSION_SECRET`: Random secret ≥ 32 chars (required in production).
+- `CORS_ORIGIN`: Allowed frontend origin(s).
+- `COOKIE_SECURE` / `COOKIE_SAME_SITE`: Set `true` / `none` for cross-origin Vercel → Render cookies.
+- `HIGH_VALUE_THRESHOLD_PAISE`: Default `200000` (₹2,000).
+- `GOOGLE_GENERATIVE_AI_API_KEY`: Optional free-tier Google AI Studio key.
+- `MODEL_ID`: Default `gemini-3.5-flash-lite` (never hardcoded; `gemini-2.5-flash` deprecated Dec 2026).
+- `VITE_API_BASE_URL`: Backend URL for Vite production build.
+
+## 12. Testing Commands
+
+```bash
+pnpm run typecheck      # Backend + frontend strict TypeScript check
+pnpm run lint           # ESLint
+pnpm test               # Unit, auth, orders, MCP v2 client, and 24-scenario security suite
+pnpm run test:security  # Adversarial security suite only
+pnpm eval               # 40-intent DB-state evaluation harness
+pnpm run build          # Production API + Vite frontend builds
+```
+
+## 13. Security Notes
+
+- Passwords hashed with `scrypt` + per-user random salt, verified with `timingSafeEqual`.
+- Session cookies are `HttpOnly`, `Secure` in production, protected by per-session CSRF tokens (`x-csrf-token`).
+- MCP Bearer tokens are stored strictly as SHA-256 hashes and revocable at any time.
+- User identity is always derived from verified authentication, never from tool arguments.
+- `place_order` is completely absent from the LLM tool definitions.
+- Confirmations are bound cryptographically (`cart_hash`) to user ID, restaurant, items, prices, total, and delivery address, expire after 5 minutes, and are consumed atomically once inside a DB transaction.
+- Restaurant descriptions are sanitized on seed and treated purely as untrusted data.
+
+## 14. Known Limitations
+
+- Dataset does not specify delivery fees or GST rates; defaults to `0` paise rather than inventing undocumented fees.
+- Dataset does not include a separate delivery-distance formula; uses Haversine distance with 4 min/km + 5 min pickup/dropoff buffer (derived from real restaurant coordinates).
+- Some cities (e.g., Pune, Bengaluru) have no Biryani restaurants in `twiggy_genie_v1/`.
+- Live LLM eval runs require a free Google AI Studio API key (`GOOGLE_GENERATIVE_AI_API_KEY`); without it, the app runs transparently in `deterministic-fallback` mode.
+- Cloud deployment requires external GitHub, Neon, Render, and Vercel credentials.

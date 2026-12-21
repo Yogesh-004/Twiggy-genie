@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+      - name: Typecheck API and Frontend
+        run: pnpm run typecheck
+      - name: Lint
+        run: pnpm run lint
+      - name: Run unit, MCP, and adversarial security tests
+        run: pnpm test
+      - name: Build backend API
+        run: pnpm run build:api
+      - name: Build frontend web app
+        run: pnpm run build:web
