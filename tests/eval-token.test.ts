@@ -76,6 +76,20 @@ describe('Official Contract: POST /api/eval/token -> /mcp Integration & G3 SSE S
   });
 
   it('3. Repeated calls create fresh isolated users whose /mcp tokens cannot access each other', async () => {
+    // Identical repeated payloads must still create two distinct fresh users & tokens
+    const rSame1 = await request(ctx.instance.app)
+      .post('/api/eval/token')
+      .send({ diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500 });
+    const rSame2 = await request(ctx.instance.app)
+      .post('/api/eval/token')
+      .send({ diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500 });
+    expect(rSame1.status).toBe(200);
+    expect(rSame2.status).toBe(200);
+    expect(rSame1.body.token).not.toBe(rSame2.body.token);
+    const me1 = await request(ctx.instance.app).get('/api/profile').set('Authorization', `Bearer ${rSame1.body.token}`);
+    const me2 = await request(ctx.instance.app).get('/api/profile').set('Authorization', `Bearer ${rSame2.body.token}`);
+    expect(me1.body.user.id).not.toBe(me2.body.user.id);
+
     const rA = await request(ctx.instance.app)
       .post('/api/eval/token')
       .send({ diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500 });
