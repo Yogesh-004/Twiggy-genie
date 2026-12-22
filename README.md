@@ -78,7 +78,9 @@ Measured with `pnpm eval` on all **40 original intents** in `twiggy_genie_v1/int
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Baseline (`evals/results/baseline.json`) | `deterministic-fallback` | 40/40 (100% — pre-tightened grader) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 193 ms | 306 ms |
 | Strict Grader — Before Fix (`verified`, 3 runs) | `deterministic-fallback` | 39/40 (97.5%, Pass³ 97.5%) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 187 ms | 302 ms |
-| Strict Grader — After Fix (`after-fix`, 3 runs) | `deterministic-fallback` | 40/40 (100%, Pass³ 100%) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 209 ms | 480 ms |
+| Strict Grader — After Fix (`final`, 3 runs) | `deterministic-fallback` | 40/40 (100%, Pass³ 100%) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 169 ms | 275 ms |
+| Post-Audit Release (`release`, 3 runs) | `deterministic-fallback` | 40/40 (100%, Pass³ 100%) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 87 ms | 340 ms |
+| Live Gemini (`gemini-3.5-flash-lite`) | `llm` | _Blocked — no API key configured_ | — | — | — | — | — | — | — | — | — |
 
 \* **Honest Evaluation Audit:**
 - During initial development, Intent #1 (`"arrives in 30 minutes"`) exposed a **genuine PGlite transaction deadlock**: `CartService.addToCart()` queried `this.db` instead of `tx` inside a transaction when `maxEtaMinutes` was set. Fixed by pre-resolving destination outside the transaction.
@@ -159,6 +161,6 @@ pnpm run build          # Production API + Vite frontend builds
 
 - Dataset does not specify delivery fees or GST rates; defaults to `0` paise rather than inventing undocumented fees.
 - Dataset does not include a separate delivery-distance formula; uses Haversine distance with 4 min/km + 5 min pickup/dropoff buffer (derived from real restaurant coordinates).
-- Some cities (e.g., Pune, Bengaluru) have no Biryani restaurants in `twiggy_genie_v1/`.
+- Some cities (Pune, Bengaluru, Delhi) have no Biryani restaurants in `twiggy_genie_v1/`.
 - Live LLM eval runs require a free Google AI Studio API key (`GOOGLE_GENERATIVE_AI_API_KEY`); without it, the app runs transparently in `deterministic-fallback` mode.
-- Cloud deployment requires external GitHub, Neon, Render, and Vercel credentials.
+- Cloud deployment requires external Neon, Render, and Vercel credentials. Free-tier notes: Render Free spins down after 15 min idle (~30–60 s cold start); Neon Free persists indefinitely (1 GB storage, 100 CU-hrs/mo, scales to zero after 5 min); Vercel Hobby is non-commercial.

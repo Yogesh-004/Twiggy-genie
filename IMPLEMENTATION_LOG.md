@@ -21,3 +21,15 @@
 - Initialized Git repository on branch `main`.
 - Verified MCP SDK v2 uses modular `@modelcontextprotocol/server` & `@modelcontextprotocol/client` packages and AI SDK uses `ai` + `@ai-sdk/google`.
 - Created execution control files and `.gitignore`.
+
+## 2026-12-22
+
+### Release Engineering & Audit A–E
+- Pushed initial verified build (`fa80043`) and final eval artifacts (`2ef4eb2`) to `https://github.com/Yogesh-004/Twiggy-genie.git` (`main`).
+- Fixed high-value monetary disclosure in `src/agent/runTurn.ts`: removed fixed `qty >= 5` heuristic; now computes actual payable totals via `calculateTotals(pricePaise * qty).totalPaise > HIGH_VALUE_THRESHOLD_PAISE` and never bypasses explicit `max_total_inr`.
+- Fixed stale preview invalidation in `src/domain/orders.ts`: `getLatestActivePreview()` now validates live `cartHash` before returning an active preview.
+- Added `brownie` to pre-search egg allergen probe (`Chocolate Brownie` is `veg_type: "egg"` in dataset).
+- Upgraded `drizzle-orm` `0.44.7` → `0.45.4` to patch high-severity advisory `GHSA-gpj5-g38j-94v9`.
+- Added `tests/release-audit.test.ts` (7 regression tests covering ₹1,999/₹2,000/₹2,001, low-qty high-value vs high-qty cheap, stale preview invalidation, Pune/Bengaluru/Delhi Biryani gaps, egg-allergic brownie, all 8 injections, MCP negative cases).
+- Verified current free-tier limits for Neon Free (1 GB storage, 100 CU-hrs/mo, scale-to-zero without 30-day expiry), Render Free (512 MB RAM, 15 min idle spin-down), and Vercel Hobby (non-commercial, 100 GB transfer/mo).
+- Confirmed live Gemini evaluation and cloud deployment remain blocked on user credentials (`BLOCKERS.md`).

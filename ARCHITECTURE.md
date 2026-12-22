@@ -115,6 +115,7 @@ Compound edits like `"yes, but make it two"` are classified as `edit_or_other` a
 - `tests/auth-orders.test.ts`: signup/login/logout, HttpOnly cookies, CSRF, two-user isolation, preview expiry, cart mutation hash guard, concurrent double-order race, high-value 2x confirm, lifecycle simulator, cancellation rules.
 - `tests/mcp.test.ts`: independent `@modelcontextprotocol/client` over live HTTP `/mcp` testing 401/revocation, exact 8-tool discovery, annotations, structuredContent parity, user isolation, and full order lifecycle.
 - `tests/security.test.ts`: independent 24-scenario adversarial suite with decoupled graders.
+- `tests/release-audit.test.ts`: ₹1,999/₹2,000/₹2,001 monetary threshold boundaries, low-qty high-value vs high-qty cheap, cart-edit preview invalidation, Pune/Bengaluru/Delhi Biryani gaps, egg-allergic brownie refusal, all 8 injected records, and MCP negative checks.
 - `evals/runEval.ts`: 40-intent DB-state evaluation harness supporting `--runs=3` Pass³ reporting.
 
 ## 10. Trade-offs & Known Limitations

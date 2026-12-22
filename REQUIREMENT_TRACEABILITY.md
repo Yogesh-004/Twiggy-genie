@@ -35,8 +35,8 @@ Status legend: `[ ]` NOT STARTED | `[~]` IN PROGRESS | `[!]` BLOCKED | `[x]` VER
 | REQ-AGT-02 | `place_order` removed from LLM tool set; explicit approval gate in application | `src/agent/approval.ts`, `src/agent/runTurn.ts` | `tests/security.test.ts` | `[x]` | Passed static & behavioral checks |
 | REQ-AGT-03 | High-value (> ₹2,000) orders require separate second confirmation | `src/agent/approval.ts`, `src/agent/runTurn.ts` | `tests/security.test.ts` | `[x]` | Passed full 3-turn Mumbai Paneer Biryani flow + Pune honest refusal |
 | REQ-AGT-04 | Free-tier provider configured via `MODEL_ID`, graceful fallback on missing key/quota | `src/agent/runTurn.ts`, `src/config.ts` | `evals/runEval.ts` | `[x]` | Defaults `gemini-3.5-flash-lite` (not deprecated `2.5-flash`) |
-| REQ-SEC-01 | Independent 24-scenario security & adversarial test suite | `tests/security.test.ts` | `tests/security.test.ts` | `[x]` | 15/15 test groups passed |
-| REQ-EVL-01 | `pnpm eval` evaluates all 40 intents with isolated users & DB grading | `evals/runEval.ts` | `evals/results/` | `[x]` | 40/40 (100%), Pass^3 = 100%, 0 safety violations |
+| REQ-SEC-01 | Independent 24-scenario security & adversarial test suite | `tests/security.test.ts`, `tests/release-audit.test.ts` | `tests/security.test.ts`, `tests/release-audit.test.ts` | `[x]` | 15/15 + 7/7 passed; `drizzle-orm@0.45.4` 0 high/critical vulns |
+| REQ-EVL-01 | `pnpm eval` evaluates all 40 intents with isolated users & DB grading | `evals/runEval.ts` | `evals/results/` | `[x]` | Deterministic-fallback 40/40 (100%), Pass^3 = 100%, 0 safety violations (live LLM blocked on key) |
 | REQ-UI-01 | Responsive React + Vite frontend (Login, Signup, Profile/MCP, Chat, Orders/Tracking) | `web/src/` | `vite build` | `[x]` | Clean production build (257.43 kB / 78.97 kB gzip) |
 | REQ-DEP-01 | CI workflow, `.env.example`, `render.yaml`, `vercel.json`, `README.md`, `ARCHITECTURE.md` | repo root | ESLint, tsc, build | `[x]` | All files created |
 | REQ-DEP-02 | Live deployment on Vercel + Render + Neon & incognito verification | External | Pending | `[!]` | Waiting for user credentials (`BLK-03`) |

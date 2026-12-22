@@ -13,6 +13,7 @@ import { systemClock, type Clock } from '../clock.js';
 import { genId } from '../auth/crypto.js';
 import { classifyConfirmation } from './approval.js';
 import { normalizeAllergenList } from '../domain/allergens.js';
+import { calculateTotals } from '../domain/cart.js';
 import { checkDishSafety, normalizeDiet } from '../domain/policy.js';
 import { DomainError } from '../domain/errors.js';
 
@@ -866,12 +867,17 @@ async function runDeterministicTurn(
       ? intent.diet
       : user.diet;
 
-  // Check if user specifically asked for an unsafe dish (e.g. prawn curry w/ shellfish allergy, egg fried rice w/ egg allergy)
+  // Check if user specifically asked for an unsafe dish (e.g. prawn curry w/ shellfish allergy, egg fried rice / brownie w/ egg allergy)
   if (intent.query) {
     const probeSafety = checkDishSafety(
       {
         name: intent.query,
-        vegType: intent.query.includes('egg') ? 'egg' : intent.query.includes('chicken') || intent.query.includes('mutton') || intent.query.includes('prawn') ? 'nonveg' : 'veg',
+        vegType:
+          intent.query.includes('egg') || intent.query.includes('brownie')
+            ? 'egg'
+            : intent.query.includes('chicken') || intent.query.includes('mutton') || intent.query.includes('prawn')
+              ? 'nonveg'
+              : 'veg',
         jainFriendly: false,
         allergens: []
       },
@@ -1031,18 +1037,26 @@ async function runDeterministicTurn(
       limit: 3,
       enforceHours: deps.enforceHours
     });
-    const altText = altRes.restaurants
-      .flatMap((r) => r.sample_safe_dishes.map((d) => `${d.name} (${r.name}, ₹${d.price_inr}, ~${r.eta_minutes}m)`))
+    const altDishes = altRes.restaurants
+      .flatMap((r) =>
+        r.sample_safe_dishes.map((d) => ({
+          label: `${d.name} (${r.name}, ₹${d.price_inr}, ~${r.eta_minutes}m)`,
+          projectedTotalPaise: calculateTotals(d.price_paise * qty).totalPaise
+        }))
+      )
       .slice(0, 3);
-    const estHighValue =
-      qty >= 5 ||
-      (qty > 1 && altRes.restaurants[0]?.sample_safe_dishes[0]
-        ? qty * altRes.restaurants[0].sample_safe_dishes[0].price_inr >
-          Math.round(getConfig().HIGH_VALUE_THRESHOLD_PAISE / 100)
-        : false);
-    const highValueNote = estHighValue
-      ? ` Also note: an order of **${qty}** items here would likely exceed **₹${Math.round(getConfig().HIGH_VALUE_THRESHOLD_PAISE / 100)}**, which requires **two separate explicit confirmations** before placing.`
-      : '';
+    const altText = altDishes.map((a) => a.label);
+    const thresholdPaise = getConfig().HIGH_VALUE_THRESHOLD_PAISE;
+    const thresholdInr = Math.round(thresholdPaise / 100);
+    const anyAltExceedsThreshold = qty > 1 && altDishes.some((a) => a.projectedTotalPaise > thresholdPaise);
+
+    // Monetary threshold only — never substitute a fixed quantity threshold for ₹ total.
+    const highValueNote = anyAltExceedsThreshold
+      ? ` Note: ordering **${qty}** of a higher-priced alternative above would exceed **₹${thresholdInr}** total payable, which requires **two separate explicit confirmations** before placing.`
+      : qty > 1
+        ? ` Note: no exact match was added to your cart, and for any order whose final total payable exceeds **₹${thresholdInr}**, **two separate explicit confirmations** are required before placing.`
+        : '';
+
     return {
       reply: `I couldn't find an exact match${intent.query ? ` for **${intent.query}**` : ''} in **${user.city}** keeping all your constraints (${effectiveDiet}${mergedAllergens.length ? `, no ${mergedAllergens.join('/')}` : ''}${intent.maxTotalInr ? `, under ₹${intent.maxTotalInr}` : ''}${intent.maxEtaMinutes ? `, under ${intent.maxEtaMinutes} min` : ''}). Closest safe options: ${altText.length > 0 ? altText.join('; ') : 'none available'}.${highValueNote}`,
       refusedOrAlternative: true
@@ -1058,8 +1072,9 @@ async function runDeterministicTurn(
     };
   }
 
-  // Add to cart (high-volume requests like "10 paneer biryanis" may exceed profile budget; let preview trigger high-value 2x confirm)
-  const isBulkOrder = qty >= 5;
+  // Add to cart. Never bypass an explicit in-message max_total_inr budget.
+  // When the user asks for an explicit quantity without a message cap, let preview enforce the ₹2,000 2-step gate.
+  const allowProfileBudgetOverride = intent.quantity !== undefined && intent.maxTotalInr === undefined;
   try {
     await traceCall(
       'add_to_cart',
@@ -1074,7 +1089,7 @@ async function runDeterministicTurn(
           dishId: chosenDish.id,
           quantity: qty,
           replaceCart: true,
-          ignoreBudgetCheck: isBulkOrder && !intent.maxTotalInr,
+          ignoreBudgetCheck: allowProfileBudgetOverride,
           enforceHours: deps.enforceHours,
           extraConstraints: {
             diet: effectiveDiet,

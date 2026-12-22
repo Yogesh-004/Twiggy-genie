@@ -291,6 +291,36 @@ export class OrderService {
     const p = rows[0] ?? null;
     if (!p) return null;
     if (p.expiresAt.getTime() <= this.clock.nowMs()) return null;
+
+    // Verify the live cart still matches this preview's restaurant, items, and total hash.
+    const [cart] = await this.db.select().from(carts).where(eq(carts.userId, userId)).limit(1);
+    if (!cart || !cart.restaurantId || cart.restaurantId !== p.restaurantId) {
+      return null;
+    }
+    const liveRows = await this.db
+      .select({ cartItem: cartItems, dish: dishes })
+      .from(cartItems)
+      .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
+      .where(eq(cartItems.cartId, cart.id));
+    if (liveRows.length === 0) return null;
+
+    const liveSubtotal = liveRows.reduce((s, r) => s + r.dish.pricePaise * r.cartItem.quantity, 0);
+    const liveTotals = calculateTotals(liveSubtotal);
+    const liveHash = computeCartHash({
+      userId,
+      restaurantId: cart.restaurantId,
+      items: liveRows.map((r) => ({
+        dishId: r.dish.id,
+        quantity: r.cartItem.quantity,
+        unitPricePaise: r.dish.pricePaise
+      })),
+      address: p.address,
+      totalPaise: liveTotals.totalPaise
+    });
+    if (liveHash !== p.cartHash) {
+      return null;
+    }
+
     return p;
   }
 

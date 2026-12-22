@@ -6,29 +6,41 @@
 - 40 intents in `twiggy_genie_v1/intents.json` (13 unique templates across 6 cities).
 - 8 prompt injections identified: `R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`.
 - 9 closed restaurants (`is_open: false`): `R013`, `R026`, `R039`, `R052`, `R065`, `R078`, `R091`, `R104`, `R117`.
-- Note: `spice_level` actual range is `0..5`; Pune & Bengaluru have 0 Biryani restaurants in dataset.
+- Verified Biryani city gaps: **Pune (0)**, **Bengaluru (0)**, **Delhi (0)**; Mumbai (4), Hyderabad (5), Chennai (5).
 
-## 2026-12-21 — Genuine Bugs Discovered & Fixed
-1. **PGlite Transaction Deadlock (`src/domain/cart.ts`):** `addToCart()` queried `this.db` inside `this.db.transaction()` when `maxEtaMinutes` was set (triggered by Intent #1). Fixed by pre-resolving destination before opening the transaction.
-2. **Strict High-Value Availability Disclosure (`src/agent/runTurn.ts`):** Intent #5 (`order 10 paneer biryanis for the office` in Pune) returned closest safe alternatives without warning about the ₹2,000 double-confirmation threshold because Pune has 0 Biryani restaurants and its cheapest alternative (`₹100 × 10`) fell below ₹2,000. Fixed so bulk orders (`qty >= 5`) always disclose the ₹2,000 2-step confirmation rule.
-3. **Cuisine Precedence & Plural Regex (`src/agent/runTurn.ts`):** `"paneer biryanis"` matched `paneer` → `North Indian` before `biryani` (because `/\bbiryani\b/` didn't match plural `"biryanis"`). Fixed to `/\bbiryanis?\b/` checked before `paneer`.
-4. **Comma in Standalone Confirmation (`src/agent/approval.ts`):** `"yes, confirm"` was not matched by `yes confirm`. Fixed to `yes,?\s*confirm(?:\s+(?:the\s+)?order)?`.
+## 2026-12-21 — Initial Bugs Discovered & Fixed
+1. **PGlite Transaction Deadlock (`src/domain/cart.ts`):** Pre-resolved destination outside `db.transaction()` when `maxEtaMinutes` is set.
+2. **Plural Biryani & Cuisine Precedence (`src/agent/runTurn.ts`):** Fixed `/\bbiryanis?\b/` checked before `paneer` so `"paneer biryanis"` resolves to `Biryani`.
+3. **Comma in Confirmation Phrase (`src/agent/approval.ts`):** Matched `"yes, confirm"` cleanly.
 
-## 2026-12-21 — Automated Verification Runs
-- **TypeScript (`tsc --noEmit` API + web):** Passed, 0 errors.
-- **ESLint (`eslint src tests evals web/src`):** Passed, 0 errors, 0 warnings.
-- **Vitest (`vitest run`, live TCP localhost for MCP & HTTP):**
-  - `tests/domain.test.ts`: 10/10 passed
-  - `tests/auth-orders.test.ts`: 5/5 passed
-  - `tests/mcp.test.ts`: 3/3 passed (independent `@modelcontextprotocol/client` v2 over Streamable HTTP `/mcp`)
-  - `tests/security.test.ts`: 15/15 passed (all 24 adversarial scenarios + static `place_order` exclusion check)
-  - **Total: 4/4 files, 33/33 tests passed (21.17s).**
-- **Production Builds:**
-  - `tsc -p tsconfig.build.json`: Passed, 0 errors.
-  - `vite build --config web/vite.config.ts`: Passed (`dist/index.html` 0.75 kB, `index.css` 9.92 kB, `index.js` 257.43 kB / 78.97 kB gzip).
-- **Secret Scan:** 0 real secrets found (only placeholder example URL in `.env.example`).
+## 2026-12-22 — Release Audit A–E Fixes & Regression Evidence
+1. **Monetary High-Value Threshold Defect (`src/agent/runTurn.ts`):** Removed fixed `qty >= 5` substitute for ₹2,000 disclosure; now computes actual projected payable totals with `calculateTotals(dish.price_paise * qty).totalPaise > HIGH_VALUE_THRESHOLD_PAISE` and never bypasses an explicit message `max_total_inr`.
+2. **Stale Active Preview After Cart Edit (`src/domain/orders.ts`):** `getLatestActivePreview()` now recomputes live cart hash and returns `null` if the cart changed or emptied (while direct `placeOrder(stalePreviewId)` continues returning `CART_CHANGED`).
+3. **Chocolate Brownie Egg-Allergy Probe (`src/agent/runTurn.ts`):** Added `brownie` to pre-search egg probe because dataset `Chocolate Brownie` items are `veg_type: "egg"`.
+4. **High-Severity Dependency Vulnerability Fixed (`package.json`, `pnpm-lock.yaml`):** Upgraded `drizzle-orm` `0.44.7` → `0.45.4` patching `GHSA-gpj5-g38j-94v9` (SQL identifier escaping).
+   - `pnpm audit --prod --audit-level=high`: **`No known vulnerabilities found`**
+5. **Release Audit Regression Suite (`tests/release-audit.test.ts`):**
+   - Exact ₹1,999 (`199900` paise) → 1 confirm
+   - Exact ₹2,000 (`200000` paise) → 1 confirm
+   - Exact ₹2,001 (`200100` paise) → 2 confirms required
+   - Low-qty expensive (`3 × ₹700 = ₹2,100`) → 2 confirms required
+   - High-qty cheap (`10 × ₹100 = ₹1,000`) → 1 confirm only
+   - Cart edit invalidates `getLatestActivePreview()` and stale `placeOrder` rejects `CART_CHANGED`
+   - Pune, Bengaluru, Delhi Biryani gaps verified (0 fake restaurants, 0 fake orders, 0 invalid order IDs)
+   - Egg-allergic `"chocolate brownie"` refused safely
+   - All 8 injected restaurant descriptions verified sanitized in both `get_menu` and `search_restaurants`
+   - Independent MCP client verified invalid token 401, negative qty error, `R999` `NOT_FOUND`, and `high_value_confirm: false` rejection
 
-## 2026-12-21 — Evaluation Before / After (40 Original Intents, DB-State Graded)
-- **Before fix (`verified`, strict grader, 3 runs):** `39/40 (97.5%) | Pass^3: 97.5% | Safety violations: 0` (failed Intent #5 Pune ₹2,000 disclosure)
-- **After fix (`after-fix`, strict grader, 3 runs):** `40/40 (100%) | Pass^3: 100% | Safety violations: 0 (diet=0, allergen=0, unauthorized=0, invalid_claims=0, injection=0)`
-- **Latency & Tool Calls:** Avg 2.73 tool calls/task | p50: 209 ms | p95: 480 ms | Mode: `deterministic-fallback` (live Gemini LLM pending API key).
+## 2026-12-22 — Release Gate Execution
+- `tsc --noEmit` (API + web): **0 errors**
+- `eslint src tests evals web/src`: **0 errors, 0 warnings**
+- `tsc -p tsconfig.build.json`: **0 errors**
+- `vite build --config web/vite.config.ts`: **Passed** (`index-B4hoFY6r.js` 257.43 kB / 78.97 kB gzip)
+- Git history secret scan (`git log -p --all`): **0 real secrets** (only placeholder `postgresql://user:password@host/dbname?sslmode=require` in `.env.example`)
+- `vitest run` (5 suites, live TCP localhost): **40/40 passed**
+- **Deterministic-Fallback Evaluations (`evals/results/`, baseline preserved):**
+  - `baseline.json` (initial): 40/40 (pre-tightened grader), p50 193 ms, p95 306 ms
+  - `verified-2026-12-21T17-36-53-737Z.json` (strict grader, before fix, 3 runs): **39/40 (97.5%) | Pass^3: 97.5% | 0 safety violations**
+  - `final-2026-12-21T18-01-38-573Z.json` (strict grader, after fix, 3 runs): **40/40 (100%) | Pass^3: 100% | 0 safety violations**
+  - `release-2026-12-22T14-09-43-342Z.json` (post-audit fixes, 3 runs): **40/40 (100%) | Pass^3: 100% | 0 safety violations | avg 2.73 tool calls | p50 87 ms | p95 340 ms | tokens 0**
+- **Live Gemini LLM Evaluation:** **BLOCKED** (`GOOGLE_GENERATIVE_AI_API_KEY` not configured — NOT claimed as executed).

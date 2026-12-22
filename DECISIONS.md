@@ -2,7 +2,7 @@
 
 ## ADR-001: Database Engine Strategy (PostgreSQL everywhere via `pg` + PGlite)
 - **Decision:** Use Drizzle ORM with `drizzle-orm/pg-core` schema across all environments. Production and deployed environments connect to Neon PostgreSQL via `pg`. Local dev/isolated test/eval runs automatically support embedded `@electric-sql/pglite` (real PostgreSQL WASM engine, full transactions, zero Docker/native compilation required on Windows Node 26) when `DATABASE_URL` is unset or `pglite://...`.
-- **Rationale:** Eliminates SQLite-vs-PostgreSQL dialect drift while keeping tests 100% isolated, fast, and ₹0.
+- **Rationale:** Eliminates SQLite-vs-PostgreSQL dialect drift while keeping tests 100% isolated, fast, and ₹0. Upgraded `drizzle-orm` to `0.45.4` (2026-12-22) to patch `GHSA-gpj5-g38j-94v9`.
 
 ## ADR-002: Package Manager
 - **Decision:** Install and use `pnpm` via workspace or `npx pnpm` if global install is unavailable, while maintaining a clean `package.json` runnable with either `pnpm` or `npm`. Prefer `pnpm` for scripts (`pnpm eval`, `pnpm test`, `pnpm build`).
