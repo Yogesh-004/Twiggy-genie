@@ -33,3 +33,9 @@
 - Added `tests/release-audit.test.ts` (7 regression tests covering ₹1,999/₹2,000/₹2,001, low-qty high-value vs high-qty cheap, stale preview invalidation, Pune/Bengaluru/Delhi Biryani gaps, egg-allergic brownie, all 8 injections, MCP negative cases).
 - Verified current free-tier limits for Neon Free (1 GB storage, 100 CU-hrs/mo, scale-to-zero without 30-day expiry), Render Free (512 MB RAM, 15 min idle spin-down), and Vercel Hobby (non-commercial, 100 GB transfer/mo).
 - Confirmed live Gemini evaluation and cloud deployment remain blocked on user credentials (`BLOCKERS.md`).
+
+### Official Challenge Contract Audit
+- **Critical defect found & fixed:** Implemented exact required `POST /api/eval/token` endpoint (`{ diet, allergens, city, budget? }` → `{ token }`) accepting `veg`, `jain`, `eggetarian`, `nonveg` (plus `egg`), validating cities against the 6 dataset cities, auto-resolving dataset centroid coordinates when no address is provided, creating a fresh isolated user + SHA-256 hashed Bearer token, and adding a generous 120 req/min rate limit.
+- Added `'eggetarian'` alias acceptance across signup, profile, and cart Zod schemas.
+- Added `GET /api/orders/:id/stream` (G3: user-isolated SSE live order status push).
+- Added `tests/eval-token.test.ts` verifying all `/api/eval/token` contract requirements directly against `/mcp` and SSE isolation.

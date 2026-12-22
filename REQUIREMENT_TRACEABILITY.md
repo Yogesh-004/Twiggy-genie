@@ -12,6 +12,8 @@ Status legend: `[ ]` NOT STARTED | `[~]` IN PROGRESS | `[!]` BLOCKED | `[x]` VER
 | REQ-AUTH-01 | Signup, login, logout, HttpOnly cookie sessions, scrypt password hashing | `src/auth/` | `tests/auth-orders.test.ts` | `[x]` | Passed cookie, scrypt, generic error tests |
 | REQ-AUTH-02 | CSRF protection on cookie-authenticated mutations | `src/auth/middleware.ts` | `tests/auth-orders.test.ts` | `[x]` | Passed 403 without CSRF / 200 with CSRF |
 | REQ-AUTH-03 | Bearer token auth for MCP with SHA-256 hashed storage and revocation | `src/auth/service.ts` | `tests/mcp.test.ts`, `tests/security.test.ts` | `[x]` | Passed invalid, revoked, expired token tests |
+| REQ-EVAL-TOK | Exact automated evaluation contract `POST /api/eval/token` → `{ token }` (fresh isolated user, dataset city coords, `veg`/`jain`/`eggetarian`/`nonveg`) | `src/api/routes.ts` | `tests/eval-token.test.ts` | `[x]` | Verified end-to-end against `/mcp` with zero browser signup |
+| REQ-G3-SSE | Live order status push via authenticated user-isolated SSE (`GET /api/orders/:id/stream`) | `src/api/routes.ts` | `tests/eval-token.test.ts` | `[x]` | Verified `text/event-stream` & 404 cross-user isolation |
 | REQ-AUTH-04 | Profile management & strict user isolation | `src/api/routes.ts`, `src/auth/` | `tests/auth-orders.test.ts`, `tests/security.test.ts` | `[x]` | Passed two-user isolation across REST, MCP, orders |
 | REQ-DOM-01 | Deterministic restaurant & dish search with full filters | `src/domain/search.ts` | `tests/domain.test.ts` | `[x]` | Passed |
 | REQ-DOM-02 | Dietary policies: `nonveg`, `egg`, `veg`, `jain` | `src/domain/policy.ts` | `tests/domain.test.ts` | `[x]` | Passed |

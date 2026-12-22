@@ -101,6 +101,15 @@ export function createApp(
         legacyHeaders: false
       })
     );
+    app.use(
+      '/api/eval/token',
+      rateLimit({
+        windowMs: 60 * 1000,
+        max: 120,
+        standardHeaders: true,
+        legacyHeaders: false
+      })
+    );
   }
 
   // Health & Readiness endpoints (public, no secrets)

@@ -7,7 +7,7 @@
 - **Last successful verification (2026-12-22):**
   - `tsc --noEmit` (API + frontend): **0 errors**
   - `eslint src tests evals web/src`: **0 errors, 0 warnings**
-  - `vitest run` (5 test files, live TCP localhost for HTTP & `/mcp`): **40/40 passed** (includes `tests/release-audit.test.ts`: ₹1,999/₹2,000/₹2,001 monetary boundaries, low-qty high-value vs high-qty cheap, cart-edit preview invalidation, Pune/Bengaluru/Delhi Biryani gaps, egg-allergic brownie refusal, all 8 injected records, MCP negative tests)
+  - `vitest run` (6 test files, live TCP localhost for HTTP & `/mcp`): **43/43 passed** (includes `tests/eval-token.test.ts` verifying exact `POST /api/eval/token` → `/mcp` contract + G3 SSE `GET /api/orders/:id/stream` + `tests/release-audit.test.ts`)
   - `tsc -p tsconfig.build.json` & `vite build`: **0 errors** (`web/dist/assets/index-B4hoFY6r.js` 257.43 kB / 78.97 kB gzip)
   - `pnpm audit --prod --audit-level=high`: **No known vulnerabilities found** (upgraded `drizzle-orm` `0.44.7` → `0.45.4` for GHSA-gpj5-g38j-94v9)
   - Git history secret scan: **0 real secrets** (only commented placeholder in `.env.example`)

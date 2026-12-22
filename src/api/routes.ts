@@ -1,17 +1,30 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { AuthService } from '../auth/service.js';
+import { generateOpaqueToken, genId } from '../auth/crypto.js';
 import { SESSION_COOKIE_NAME, createAuthMiddleware } from '../auth/middleware.js';
 import type { DomainDeps } from '../mcp/tools.js';
 import { DomainError } from '../domain/errors.js';
 import { getConfig } from '../config.js';
 import { normalizeDiet } from '../domain/policy.js';
 
+const DATASET_CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'] as const;
+const DATASET_CITY_MAP = new Map(DATASET_CITIES.map((c) => [c.toLowerCase(), c]));
+
+const DietInputSchema = z.enum(['nonveg', 'egg', 'eggetarian', 'veg', 'jain']);
+
+const EvalTokenSchema = z.object({
+  diet: DietInputSchema,
+  allergens: z.array(z.string().max(40)).max(25).default([]),
+  city: z.string().trim().min(1).max(80),
+  budget: z.number().finite().positive().max(100000).optional()
+});
+
 const SignupSchema = z.object({
   email: z.string().email().max(200),
   password: z.string().min(8).max(128),
   name: z.string().min(1).max(120),
-  diet: z.enum(['nonveg', 'egg', 'veg', 'jain']).optional(),
+  diet: DietInputSchema.optional(),
   allergens: z.array(z.string().max(40)).max(25).optional(),
   city: z.string().max(80).optional(),
   address: z.string().max(300).optional(),
@@ -27,7 +40,7 @@ const LoginSchema = z.object({
 
 const ProfilePatchSchema = z.object({
   name: z.string().min(1).max(120).optional(),
-  diet: z.enum(['nonveg', 'egg', 'veg', 'jain']).optional(),
+  diet: DietInputSchema.optional(),
   allergens: z.array(z.string().max(40)).max(25).optional(),
   city: z.string().max(80).optional(),
   address: z.string().max(300).optional(),
@@ -43,7 +56,7 @@ const CartItemSchema = z.object({
   max_total_inr: z.number().positive().max(50000).optional(),
   max_eta_minutes: z.number().int().min(1).max(240).optional(),
   exclude_allergens: z.array(z.string().max(40)).max(20).optional(),
-  diet: z.enum(['nonveg', 'egg', 'veg', 'jain']).optional()
+  diet: DietInputSchema.optional()
 });
 
 const PreviewSchema = z.object({
@@ -98,6 +111,42 @@ export function createApiRouter(params: {
   const { requireAuth, requireCsrf } = createAuthMiddleware(authService);
   const router = Router();
 
+  // ---- Automated Evaluation Token Contract ----
+  // Exact path: POST /api/eval/token -> { token: "..." }
+  // Creates a fresh isolated user with profile & dataset-derived city centroid coordinates.
+  router.post('/eval/token', async (req, res, next) => {
+    try {
+      const body = parseBody(EvalTokenSchema, req.body);
+      const canonicalCity = DATASET_CITY_MAP.get(body.city.toLowerCase());
+      if (!canonicalCity) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          `Unsupported city "${body.city}". Must be one of: ${DATASET_CITIES.join(', ')}.`
+        );
+      }
+
+      const cityCoords = await deps.catalog.resolveDestination(canonicalCity);
+      const uniqueTag = genId('eval');
+      const created = await authService.signup({
+        email: `${uniqueTag}@eval.twiggy.local`,
+        password: generateOpaqueToken('pw'),
+        name: `Eval User ${uniqueTag.slice(-6)}`,
+        diet: normalizeDiet(body.diet),
+        allergens: body.allergens,
+        city: canonicalCity,
+        address: `${canonicalCity} Default Eval Address`,
+        addressLat: cityCoords?.lat ?? null,
+        addressLng: cityCoords?.lng ?? null,
+        budgetPaise: body.budget !== undefined ? Math.round(body.budget * 100) : null
+      });
+
+      const tok = await authService.createApiToken(created.user.id, 'Automated Eval Token', 86400);
+      res.status(200).json({ token: tok.token });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // ---- Auth ----
   router.post('/auth/signup', async (req, res, next) => {
     try {
@@ -106,7 +155,7 @@ export function createApiRouter(params: {
         email: body.email,
         password: body.password,
         name: body.name,
-        diet: body.diet,
+        diet: body.diet ? normalizeDiet(body.diet) : undefined,
         allergens: body.allergens,
         city: body.city,
         address: body.address,
@@ -178,7 +227,7 @@ export function createApiRouter(params: {
       const body = parseBody(ProfilePatchSchema, req.body);
       const updated = await authService.updateProfile(req.auth!.user.id, {
         name: body.name,
-        diet: body.diet,
+        diet: body.diet ? normalizeDiet(body.diet) : undefined,
         allergens: body.allergens,
         city: body.city,
         address: body.address,
@@ -357,6 +406,57 @@ export function createApiRouter(params: {
     try {
       const order = await deps.orders.trackOrder(req.auth!.user.id, String(req.params.id));
       res.json({ ok: true, order });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // G3: Live order tracking stream via Server-Sent Events (SSE), strictly user-isolated
+  router.get('/orders/:id/stream', requireAuth, async (req, res, next) => {
+    try {
+      const userId = req.auth!.user.id;
+      const orderId = String(req.params.id);
+      const initial = await deps.orders.trackOrder(userId, orderId);
+
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+
+      const emit = (order: typeof initial) => {
+        res.write(`event: status\ndata: ${JSON.stringify(order)}\n\n`);
+      };
+
+      emit(initial);
+      let lastStatus = initial.status;
+      const terminal = new Set(['DELIVERED', 'CANCELLED']);
+      if (terminal.has(lastStatus)) {
+        res.end();
+        return;
+      }
+
+      const timer = setInterval(() => {
+        void deps.orders
+          .trackOrder(userId, orderId)
+          .then((current) => {
+            if (current.status !== lastStatus) {
+              lastStatus = current.status;
+              emit(current);
+            }
+            if (terminal.has(current.status)) {
+              clearInterval(timer);
+              res.end();
+            }
+          })
+          .catch(() => {
+            clearInterval(timer);
+            res.end();
+          });
+      }, 3000);
+
+      req.on('close', () => {
+        clearInterval(timer);
+      });
     } catch (err) {
       next(err);
     }

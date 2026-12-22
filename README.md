@@ -25,13 +25,37 @@ Key guarantees:
 
 ## 4. Test Token Instructions
 
-1. Start the app locally or open the deployed frontend.
-2. Sign up for an account (or log in) and choose your diet, allergen exclusions, and city.
-3. Navigate to **Profile & MCP**.
-4. Click **Generate Token**, enter a label (e.g., `MCP Inspector`), and copy the Bearer token (shown once; stored only as a SHA-256 hash).
-5. You can revoke any token immediately from the same panel.
+### Automated Evaluation Token Endpoint (Exact Official Contract)
 
-Via REST API:
+External evaluators can mint a fresh isolated user + Bearer token with **no browser signup required**:
+
+```bash
+curl -X POST http://localhost:4000/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{
+    "diet": "veg",
+    "allergens": ["peanut"],
+    "city": "Bengaluru",
+    "budget": 500
+  }'
+```
+
+Response (`200 OK`):
+```json
+{
+  "token": "twg_..."
+}
+```
+
+Accepted `diet` values: `veg`, `jain`, `eggetarian`, `nonveg` (also `egg`). `city` is validated against the 6 dataset cities (`Bengaluru`, `Mumbai`, `Delhi`, `Hyderabad`, `Chennai`, `Pune`) and auto-resolved to the legitimate dataset city centroid coordinates when no address is provided. Repeated calls always create fresh isolated users (rate limit: 120 req/min).
+
+### Browser / UI Token Creation
+
+1. Sign up or log in on the web app, then open **Profile & MCP**.
+2. Click **Generate Token**, enter a label (e.g., `MCP Inspector`), and copy the Bearer token (shown once; stored only as a SHA-256 hash).
+3. Revoke any token immediately from the same panel.
+
+Via authenticated REST API:
 ```bash
 curl -X POST http://localhost:4000/api/tokens \
   -H "Authorization: Bearer <existing_token>" \
@@ -81,6 +105,8 @@ Measured with `pnpm eval` on all **40 original intents** in `twiggy_genie_v1/int
 | Strict Grader — After Fix (`final`, 3 runs) | `deterministic-fallback` | 40/40 (100%, Pass³ 100%) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 169 ms | 275 ms |
 | Post-Audit Release (`release`, 3 runs) | `deterministic-fallback` | 40/40 (100%, Pass³ 100%) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 87 ms | 340 ms |
 | Live Gemini (`gemini-3.5-flash-lite`) | `llm` | _Blocked — no API key configured_ | — | — | — | — | — | — | — | — | — |
+
+**Actual API / Infra Cost:** **₹0** (`0` paid LLM tokens, `0` paid hosting or DB services).
 
 \* **Honest Evaluation Audit:**
 - During initial development, Intent #1 (`"arrives in 30 minutes"`) exposed a **genuine PGlite transaction deadlock**: `CartService.addToCart()` queried `this.db` instead of `tx` inside a transaction when `maxEtaMinutes` was set. Fixed by pre-resolving destination outside the transaction.

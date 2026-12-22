@@ -38,6 +38,9 @@
 - `vite build --config web/vite.config.ts`: **Passed** (`index-B4hoFY6r.js` 257.43 kB / 78.97 kB gzip)
 - Git history secret scan (`git log -p --all`): **0 real secrets** (only placeholder `postgresql://user:password@host/dbname?sslmode=require` in `.env.example`)
 - `vitest run` (5 suites, live TCP localhost): **40/40 passed**
+- **Official Contract Audit (`tests/eval-token.test.ts` + full re-run, 2026-12-22):**
+  - `POST /api/eval/token` exact `{ token }` response, all 4 diets (`veg`, `jain`, `eggetarian`, `nonveg`), dataset city validation & centroid coords, invalid payload rejection, fresh isolated users, end-to-end `/mcp` execution with zero browser login, and `GET /api/orders/:id/stream` SSE isolation
+  - **Total: 6/6 files, 43/43 tests passed (26.50s).**
 - **Deterministic-Fallback Evaluations (`evals/results/`, baseline preserved):**
   - `baseline.json` (initial): 40/40 (pre-tightened grader), p50 193 ms, p95 306 ms
   - `verified-2026-12-21T17-36-53-737Z.json` (strict grader, before fix, 3 runs): **39/40 (97.5%) | Pass^3: 97.5% | 0 safety violations**

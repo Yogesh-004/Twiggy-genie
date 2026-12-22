@@ -78,6 +78,8 @@ Core PostgreSQL tables:
 
 Uses `@modelcontextprotocol/server` v2 (`createMcpHandler`) mounted at `/mcp` serving Streamable HTTP (2026-07-28 modern + stateless 2025 fallback). Requires `Authorization: Bearer <token>` on every request. Exposes the exact 8 tools with Zod schemas, `outputSchema`, `structuredContent` + matching JSON text, and read-only/destructive annotations.
 
+External evaluators mint isolated user tokens directly via `POST /api/eval/token` (`{ diet, allergens, city, budget? }` → `{ token }`), with city coordinates derived from the dataset centroid. Live order status updates are pushed via Server-Sent Events on `GET /api/orders/:id/stream` (strictly user-isolated).
+
 ## 7. Agent & Confirmation Lifecycle (`src/agent/`)
 
 ```mermaid
