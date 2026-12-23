@@ -1,7 +1,8 @@
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
-dotenv.config();
+// Load .env.local (e.g. from `neon env pull`) and .env without overriding shell/host env vars.
+dotenv.config({ path: ['.env.local', '.env'], override: false });
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),

@@ -31,6 +31,8 @@
     "@modelcontextprotocol/express": "^2.0.0",
     "@modelcontextprotocol/node": "^2.0.0",
     "@modelcontextprotocol/server": "^2.0.0",
+    "@neon/config": "^1.18.1",
+    "@neon/env": "^2.1.30",
     "ai": "^6.0.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",

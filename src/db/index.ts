@@ -21,12 +21,17 @@ export async function createDatabase(databaseUrl = ''): Promise<DatabaseHandle> 
   const url = databaseUrl.trim();
 
   if (url.startsWith('postgres://') || url.startsWith('postgresql://')) {
+    const isLocalHost =
+      url.includes('localhost') ||
+      url.includes('127.0.0.1') ||
+      url.includes('sslmode=disable') ||
+      /@(?:db|postgres)(?::\d+)?\//.test(url);
     const pool = new Pool({
       connectionString: url,
       max: 10,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000,
-      ssl: url.includes('localhost') || url.includes('127.0.0.1') ? false : { rejectUnauthorized: false }
+      ssl: isLocalHost ? false : { rejectUnauthorized: true }
     });
     const db = drizzleNodePg(pool, { schema });
     return {

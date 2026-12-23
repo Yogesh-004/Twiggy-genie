@@ -104,7 +104,7 @@ Measured with `pnpm eval` on all **40 original intents** in `twiggy_genie_v1/int
 | Strict Grader — Before Fix (`verified`, 3 runs) | `deterministic-fallback` | 39/40 (97.5%, Pass³ 97.5%) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 187 ms | 302 ms |
 | Strict Grader — After Fix (`final`, 3 runs) | `deterministic-fallback` | 40/40 (100%, Pass³ 100%) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 169 ms | 275 ms |
 | Post-Audit Release (`release`, 3 runs) | `deterministic-fallback` | 40/40 (100%, Pass³ 100%) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 87 ms | 340 ms |
-| Live Gemini (`gemini-3.5-flash-lite`) | `llm` | _Blocked — no API key configured_ | — | — | — | — | — | — | — | — | — |
+| Live Gemini (`gemini-3.5-flash-lite`) | `llm` | _Smoke test passed (1/1, 2,869 ms, 3,054 tokens); full 40-intent LLM run pending_ | — | — | — | — | — | — | — | — | — |
 
 **Actual API / Infra Cost:** **₹0** (`0` paid LLM tokens, `0` paid hosting or DB services).
 
@@ -140,6 +140,8 @@ See full matrix in [REQUIREMENT_TRACEABILITY.md](REQUIREMENT_TRACEABILITY.md).
 See [ARCHITECTURE.md](ARCHITECTURE.md) for full diagrams, security boundaries, and trade-offs. All three entry points (REST API, MCP v2 `/mcp`, and Genie Agent `runTurn`) invoke the exact same deterministic domain services backed by PostgreSQL (Neon in production, embedded PGlite locally).
 
 ## 10. Local Installation
+
+See also [DOCKER.md](DOCKER.md) (Docker & Compose) and [DEPLOYMENT.md](DEPLOYMENT.md) (Neon, Render, Vercel).
 
 ```bash
 pnpm install
