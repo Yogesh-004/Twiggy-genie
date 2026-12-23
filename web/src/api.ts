@@ -1,4 +1,19 @@
-export type DietType = 'nonveg' | 'egg' | 'veg' | 'jain';
+export type DietType = 'nonveg' | 'egg' | 'veg' | 'vegan' | 'jain';
+
+export function formatDietLabel(diet: DietType): string {
+  switch (diet) {
+    case 'nonveg':
+      return 'All cuisines';
+    case 'veg':
+      return 'Vegetarian';
+    case 'vegan':
+      return 'Vegan';
+    case 'egg':
+      return 'Eggetarian';
+    case 'jain':
+      return 'Jain';
+  }
+}
 
 export interface UserProfile {
   id: string;
@@ -115,18 +130,84 @@ export const SERVER_WAKING_MESSAGE =
   'Our server is waking up. Please wait approximately 30 seconds, then try again.';
 
 let csrfToken: string | null = null;
+let csrfRefreshPromise: Promise<string | null> | null = null;
+let sessionExpiredHandler: (() => void) | null = null;
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly code?: string
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
 
 export function setCsrfToken(tok: string | null) {
   csrfToken = tok;
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+export function setSessionExpiredHandler(handler: (() => void) | null) {
+  sessionExpiredHandler = handler;
+}
+
+function isAuthBootstrapPath(path: string): boolean {
+  return (
+    path === '/api/auth/login' ||
+    path === '/api/auth/signup' ||
+    path === '/api/auth/me' ||
+    path === '/api/eval/token'
+  );
+}
+
+/**
+ * Single-flight CSRF synchronization against the current HttpOnly session cookie.
+ * Never bypasses CSRF or authentication; simply keeps the in-memory token in sync
+ * across page refreshes, tab switches, and session rotations.
+ */
+export async function refreshCsrfToken(): Promise<string | null> {
+  if (csrfRefreshPromise) return csrfRefreshPromise;
+
+  csrfRefreshPromise = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/me`, {
+        method: 'GET',
+        credentials: 'include'
+      });
+      if (res.status === 401) {
+        csrfToken = null;
+        return null;
+      }
+      if (!res.ok) return null;
+      const data = (await res.json().catch(() => ({}))) as { csrf_token?: string | null };
+      const next = typeof data.csrf_token === 'string' && data.csrf_token ? data.csrf_token : null;
+      csrfToken = next;
+      return next;
+    } catch {
+      return null;
+    } finally {
+      csrfRefreshPromise = null;
+    }
+  })();
+
+  return csrfRefreshPromise;
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}, _csrfRetried = false): Promise<T> {
+  const method = (init.method ?? 'GET').toUpperCase();
+  const isStateChanging = !['GET', 'HEAD', 'OPTIONS'].includes(method);
+  const needsCsrf = isStateChanging && !isAuthBootstrapPath(path);
+
+  if (needsCsrf && !csrfToken) {
+    await refreshCsrfToken();
+  }
+
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const method = (init.method ?? 'GET').toUpperCase();
-  if (csrfToken && !['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+  if (csrfToken && isStateChanging) {
     headers.set('X-CSRF-Token', csrfToken);
   }
 
@@ -152,7 +233,33 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
     const errObj = data.error as { message?: string; code?: string } | undefined;
-    throw new Error(errObj?.message || `Request failed (${res.status})`);
+    const msg = errObj?.message || `Request failed (${res.status})`;
+
+    // If the CSRF token became stale (e.g. concurrent tab login/logout or rotation),
+    // resync once against the active HttpOnly session cookie and retry.
+    // requireCsrf rejects before handlers execute, so retrying once is side-effect-free.
+    if (
+      needsCsrf &&
+      !_csrfRetried &&
+      res.status === 403 &&
+      errObj?.code === 'FORBIDDEN' &&
+      /csrf/i.test(msg)
+    ) {
+      const fresh = await refreshCsrfToken();
+      if (fresh) {
+        return apiFetch<T>(path, init, true);
+      }
+      sessionExpiredHandler?.();
+      throw new ApiError('Your session has expired. Please sign in again.', 401, 'UNAUTHENTICATED');
+    }
+
+    if (res.status === 401 && !isAuthBootstrapPath(path)) {
+      csrfToken = null;
+      sessionExpiredHandler?.();
+      throw new ApiError('Your session has expired. Please sign in again.', 401, 'UNAUTHENTICATED');
+    }
+
+    throw new ApiError(msg, res.status, errObj?.code);
   }
   return data as T;
 }

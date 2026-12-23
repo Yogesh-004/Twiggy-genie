@@ -1,0 +1,69 @@
+/* Twiggy Genie Design System — Saffron Table Tokens */
+:root {
+  /* Brand & Surfaces */
+  --tg-orange: #e85d04;
+  --tg-orange-hover: #cf5103;
+  --tg-orange-press: #b64602;
+  --tg-orange-soft: #fff1e6;
+  --tg-orange-ring: rgba(232, 93, 4, 0.24);
+
+  --tg-cream: #fff4e8;
+  --tg-cream-deep: #f8e9d7;
+  --tg-white: #ffffff;
+  --tg-warm-grey: #f6f2ec;
+  --tg-warm-grey-2: #ede6dc;
+
+  --tg-border: #e7ddd1;
+  --tg-border-strong: #d5c7b7;
+
+  /* Ink */
+  --tg-ink: #24201d;
+  --tg-ink-secondary: #534a43;
+  --tg-ink-muted: #766c62;
+  --tg-ink-subtle: #9a9085;
+
+  /* Fresh Herb Green (Safe / Diet) */
+  --tg-green: #86a873;
+  --tg-green-ink: #345526;
+  --tg-green-soft: #edf4e8;
+  --tg-green-border: #c5d9b8;
+
+  /* Semantic Alerts */
+  --tg-amber: #a35208;
+  --tg-amber-soft: #fef4e4;
+  --tg-amber-border: #f0cfa0;
+
+  --tg-red: #b42318;
+  --tg-red-soft: #fef0ee;
+  --tg-red-border: #f3c4be;
+
+  /* Typography */
+  --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Radii */
+  --r-xs: 8px;
+  --r-sm: 12px;
+  --r-md: 16px;
+  --r-lg: 22px;
+  --r-xl: 28px;
+  --r-pill: 999px;
+
+  /* Elevation (warm charcoal shadows, never harsh black) */
+  --sh-xs: 0 1px 2px rgba(36, 32, 29, 0.05);
+  --sh-sm: 0 4px 12px rgba(36, 32, 29, 0.06);
+  --sh-md: 0 12px 32px rgba(36, 32, 29, 0.08);
+  --sh-lg: 0 24px 60px rgba(36, 32, 29, 0.12);
+  --sh-orange: 0 10px 26px rgba(232, 93, 4, 0.24);
+
+  /* Layout */
+  --max-wrap: 1240px;
+  --nav-h: 74px;
+  --sidebar-w: 256px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --t-fast: 150ms;
+  --t-mid: 240ms;
+}

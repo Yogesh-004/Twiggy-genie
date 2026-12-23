@@ -4,7 +4,7 @@ import { dishes, restaurants, type DietType, type VegType } from '../db/schema.j
 import { stripControlDirectives } from '../db/sanitize.js';
 import { systemClock, type Clock } from '../clock.js';
 import { computeCityCentroid, computeEtaMinutes, type GeoPoint } from './eta.js';
-import { checkDishSafety, isRestaurantOpenNow, normalizeDiet } from './policy.js';
+import { checkDishSafety, isRestaurantOpenNow, normalizeDiet, strictestDiet } from './policy.js';
 import { normalizeAllergenList } from './allergens.js';
 import { DomainError } from './errors.js';
 
@@ -99,15 +99,13 @@ export class CatalogService {
   }> {
     const warnings: string[] = [];
     const requestedDiet = input.diet ? normalizeDiet(input.diet) : input.vegOnly ? 'veg' : undefined;
-    const dietOrder: Record<DietType, number> = { nonveg: 0, egg: 1, veg: 2, jain: 3 };
-    const effectiveDiet: DietType =
-      requestedDiet && dietOrder[requestedDiet] > dietOrder[profile.diet]
-        ? requestedDiet
-        : profile.diet;
+    const effectiveDiet: DietType = strictestDiet(profile.diet, requestedDiet);
+    const enforceVeganAllergens = profile.diet === 'vegan' || requestedDiet === 'vegan';
 
     const allergenNorm = normalizeAllergenList([
       ...profile.allergens,
-      ...(input.excludeAllergens ?? [])
+      ...(input.excludeAllergens ?? []),
+      ...(enforceVeganAllergens ? ['dairy', 'egg'] : [])
     ]);
     if (allergenNorm.unknown.length > 0) {
       warnings.push(

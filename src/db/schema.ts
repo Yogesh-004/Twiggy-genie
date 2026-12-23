@@ -10,7 +10,7 @@ import {
   index
 } from 'drizzle-orm/pg-core';
 
-export type DietType = 'nonveg' | 'egg' | 'veg' | 'jain';
+export type DietType = 'nonveg' | 'egg' | 'veg' | 'vegan' | 'jain';
 export type VegType = 'veg' | 'egg' | 'nonveg';
 export type OrderStatus =
   | 'PLACED'

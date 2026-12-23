@@ -12,6 +12,17 @@ const DATASET_CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 
 const DATASET_CITY_MAP = new Map(DATASET_CITIES.map((c) => [c.toLowerCase(), c]));
 
 const DietInputSchema = z.enum(['nonveg', 'egg', 'eggetarian', 'veg', 'jain']);
+const UserDietInputSchema = z.enum([
+  'all',
+  'nonveg',
+  'non-vegetarian',
+  'egg',
+  'eggetarian',
+  'veg',
+  'vegetarian',
+  'vegan',
+  'jain'
+]);
 
 const EvalTokenSchema = z.object({
   diet: DietInputSchema,
@@ -24,7 +35,7 @@ const SignupSchema = z.object({
   email: z.string().email().max(200),
   password: z.string().min(8).max(128),
   name: z.string().min(1).max(120),
-  diet: DietInputSchema.optional(),
+  diet: UserDietInputSchema.optional(),
   allergens: z.array(z.string().max(40)).max(25).optional(),
   city: z.string().max(80).optional(),
   address: z.string().max(300).optional(),
@@ -40,7 +51,7 @@ const LoginSchema = z.object({
 
 const ProfilePatchSchema = z.object({
   name: z.string().min(1).max(120).optional(),
-  diet: DietInputSchema.optional(),
+  diet: UserDietInputSchema.optional(),
   allergens: z.array(z.string().max(40)).max(25).optional(),
   city: z.string().max(80).optional(),
   address: z.string().max(300).optional(),
@@ -56,7 +67,7 @@ const CartItemSchema = z.object({
   max_total_inr: z.number().positive().max(50000).optional(),
   max_eta_minutes: z.number().int().min(1).max(240).optional(),
   exclude_allergens: z.array(z.string().max(40)).max(20).optional(),
-  diet: DietInputSchema.optional()
+  diet: UserDietInputSchema.optional()
 });
 
 const PreviewSchema = z.object({
@@ -88,6 +99,16 @@ function setSessionCookie(res: import('express').Response, sessionToken: string,
     secure: config.cookieSecure,
     sameSite: config.COOKIE_SAME_SITE,
     expires: expiresAt,
+    path: '/'
+  });
+}
+
+function clearSessionCookie(res: import('express').Response) {
+  const config = getConfig();
+  res.clearCookie(SESSION_COOKIE_NAME, {
+    httpOnly: true,
+    secure: config.cookieSecure,
+    sameSite: config.COOKIE_SAME_SITE,
     path: '/'
   });
 }
@@ -196,7 +217,7 @@ export function createApiRouter(params: {
     try {
       const cookieToken = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
       await authService.revokeSession(cookieToken);
-      res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+      clearSessionCookie(res);
       res.json({ ok: true });
     } catch (err) {
       next(err);

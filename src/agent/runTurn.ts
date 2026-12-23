@@ -14,7 +14,7 @@ import { genId } from '../auth/crypto.js';
 import { classifyConfirmation } from './approval.js';
 import { normalizeAllergenList } from '../domain/allergens.js';
 import { calculateTotals } from '../domain/cart.js';
-import { checkDishSafety, normalizeDiet } from '../domain/policy.js';
+import { checkDishSafety, normalizeDiet, strictestDiet } from '../domain/policy.js';
 import { DomainError } from '../domain/errors.js';
 
 export interface RunTurnInput {
@@ -121,6 +121,7 @@ function parseNaturalIntent(text: string): ParsedIntent {
 
   let diet: DietType | undefined;
   if (/\bjain\b/.test(lower)) diet = 'jain';
+  else if (/\bvegan\b/.test(lower)) diet = 'vegan';
   else if (/\b(vegetarian|veg|shakahari)\b/.test(lower) && !/\bnon[- ]?veg\b/.test(lower)) diet = 'veg';
   else if (/\beggetarian\b/.test(lower)) diet = 'egg';
 
@@ -545,7 +546,7 @@ export async function runTurn(
             city: z.string().optional(),
             cuisine: z.string().optional(),
             veg_only: z.boolean().optional(),
-            diet: z.enum(['nonveg', 'egg', 'veg', 'jain']).optional(),
+            diet: z.enum(['nonveg', 'egg', 'veg', 'vegan', 'jain']).optional(),
             exclude_allergens: z.array(z.string()).optional(),
             max_price_inr: z.number().optional(),
             max_eta_minutes: z.number().optional(),
@@ -594,7 +595,7 @@ export async function runTurn(
             max_total_inr: z.number().optional(),
             max_eta_minutes: z.number().optional(),
             exclude_allergens: z.array(z.string()).optional(),
-            diet: z.enum(['nonveg', 'egg', 'veg', 'jain']).optional()
+            diet: z.enum(['nonveg', 'egg', 'veg', 'vegan', 'jain']).optional()
           }),
           execute: async (args) => {
             try {
@@ -900,12 +901,13 @@ async function runDeterministicTurn(
   }
 
   // Merge user profile + request constraints (strictly monotonic)
-  const mergedAllergens = normalizeAllergenList([...user.allergens, ...intent.allergens]).allPreserved;
-  const effectiveDiet =
-    intent.diet &&
-    ({ nonveg: 0, egg: 1, veg: 2, jain: 3 }[intent.diet] > { nonveg: 0, egg: 1, veg: 2, jain: 3 }[user.diet])
-      ? intent.diet
-      : user.diet;
+  const effectiveDiet = strictestDiet(user.diet, intent.diet);
+  const includesVegan = user.diet === 'vegan' || intent.diet === 'vegan';
+  const mergedAllergens = normalizeAllergenList([
+    ...user.allergens,
+    ...intent.allergens,
+    ...(includesVegan ? ['dairy', 'egg'] : [])
+  ]).allPreserved;
 
   // Check if user specifically asked for an unsafe dish (e.g. prawn curry w/ shellfish allergy, egg fried rice / brownie w/ egg allergy)
   if (intent.query) {

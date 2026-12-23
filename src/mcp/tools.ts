@@ -49,7 +49,7 @@ function mcpErr(err: unknown) {
 
 // ---- Typed output schemas (success shapes mirror the domain DTOs exactly;
 // every tool also accepts the shared structured error shape via withError) ----
-const DietSchema = z.enum(['nonveg', 'egg', 'veg', 'jain']);
+const DietSchema = z.enum(['nonveg', 'egg', 'veg', 'vegan', 'jain']);
 const VegTypeSchema = z.enum(['veg', 'egg', 'nonveg']);
 
 const SafeDishOutputSchema = z.object({
@@ -259,7 +259,7 @@ export function createTwiggyMcpServer(deps: DomainDeps, authenticatedUser: Publi
         city: z.string().max(80).optional(),
         cuisine: z.string().max(80).optional(),
         veg_only: z.boolean().optional(),
-        diet: z.enum(['nonveg', 'egg', 'veg', 'jain']).optional(),
+        diet: z.enum(['nonveg', 'egg', 'veg', 'vegan', 'jain']).optional(),
         exclude_allergens: z.array(z.string().max(40)).max(20).optional(),
         max_price_inr: z.number().positive().max(10000).optional(),
         max_price_band: z.number().int().min(1).max(4).optional(),
@@ -340,7 +340,7 @@ export function createTwiggyMcpServer(deps: DomainDeps, authenticatedUser: Publi
         max_total_inr: z.number().positive().max(50000).optional(),
         max_eta_minutes: z.number().int().min(1).max(240).optional(),
         exclude_allergens: z.array(z.string().max(40)).max(20).optional(),
-        diet: z.enum(['nonveg', 'egg', 'veg', 'jain']).optional()
+        diet: z.enum(['nonveg', 'egg', 'veg', 'vegan', 'jain']).optional()
       }),
       outputSchema: withError(CartToolOutputSchema)
     },

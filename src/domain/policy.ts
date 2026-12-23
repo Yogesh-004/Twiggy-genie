@@ -6,18 +6,25 @@ const DIET_STRICTNESS: Record<DietType, number> = {
   nonveg: 0,
   egg: 1,
   veg: 2,
+  vegan: 3,
   jain: 3
 };
 
 const MEAT_OR_FISH_PATTERN = /\b(chicken|mutton|lamb|beef|pork|keema|fish|prawn|prawns|shrimp|crab|lobster|shellfish|seafood)\b/i;
 const EGG_NAME_PATTERN = /\b(egg|eggs|omelette|omelet|anda|bhurji)\b/i;
+const DAIRY_OR_HONEY_NAME_PATTERN =
+  /\b(paneer|butter|cheese|cream|milk|malai|ghee|dahi|curd|yogurt|yoghurt|lassi|rabri|kheer|rasmalai|kulfi|gulab jamun|custard|whey|casein|honey|makkhan)\b/i;
 const NON_JAIN_NAME_PATTERN = /\b(onion|garlic|potato|aloo|ginger|carrot|beetroot|radish|mushroom)\b/i;
 
 export function normalizeDiet(input: string | undefined | null): DietType {
   const v = String(input ?? 'nonveg').trim().toLowerCase();
   if (v === 'jain') return 'jain';
+  if (v === 'vegan') return 'vegan';
   if (v === 'veg' || v === 'vegetarian') return 'veg';
   if (v === 'egg' || v === 'eggetarian') return 'egg';
+  if (v === 'all' || v === 'all cuisines' || v === 'all_cuisines' || v === 'non-vegetarian' || v === 'nonveg') {
+    return 'nonveg';
+  }
   return 'nonveg';
 }
 
@@ -25,6 +32,8 @@ export function strictestDiet(a?: DietType, b?: DietType): DietType {
   if (!a && !b) return 'nonveg';
   if (!a) return b!;
   if (!b) return a;
+  // When vegan and jain meet, preserve jain on diet (dairy/egg added monotonically in mergeConstraints/checkDishSafety).
+  if ((a === 'vegan' && b === 'jain') || (a === 'jain' && b === 'vegan')) return 'jain';
   return DIET_STRICTNESS[a] >= DIET_STRICTNESS[b] ? a : b;
 }
 
@@ -39,12 +48,15 @@ export function mergeConstraints(
   requested: EffectiveConstraints = {}
 ): EffectiveConstraints {
   const diet = strictestDiet(strictestDiet(profile.diet, existing.diet), requested.diet);
+  const includesVegan =
+    profile.diet === 'vegan' || existing.diet === 'vegan' || requested.diet === 'vegan';
 
   const combinedAllergens = new Set<string>();
   const norm = normalizeAllergenList([
     ...profile.allergens,
     ...(existing.allergens ?? []),
-    ...(requested.allergens ?? [])
+    ...(requested.allergens ?? []),
+    ...(includesVegan ? ['dairy', 'egg'] : [])
   ]);
   for (const a of norm.allPreserved) combinedAllergens.add(a);
 
@@ -103,6 +115,20 @@ export function checkDishDietSafety(
     return { safe: true };
   }
 
+  if (diet === 'vegan') {
+    if (dish.vegType !== 'veg') {
+      return { safe: false, reason: `"${dish.name}" is ${dish.vegType} and is not allowed for vegan diet.` };
+    }
+    if (
+      MEAT_OR_FISH_PATTERN.test(dish.name) ||
+      EGG_NAME_PATTERN.test(dish.name) ||
+      DAIRY_OR_HONEY_NAME_PATTERN.test(dish.name)
+    ) {
+      return { safe: false, reason: `"${dish.name}" contains non-vegan ingredients (meat, fish, egg, dairy, or honey).` };
+    }
+    return { safe: true };
+  }
+
   // JAIN
   if (dish.vegType !== 'veg') {
     return { safe: false, reason: `"${dish.name}" is ${dish.vegType} and is not Jain-friendly.` };
@@ -131,7 +157,11 @@ export function checkDishSafety(
 } {
   const diet = constraints.diet ?? 'nonveg';
   const dietRes = checkDishDietSafety(dish, diet);
-  const algRes = checkDishAllergenSafety(dish, constraints.allergens ?? []);
+  const allergenList =
+    diet === 'vegan'
+      ? [...(constraints.allergens ?? []), 'dairy', 'egg']
+      : (constraints.allergens ?? []);
+  const algRes = checkDishAllergenSafety(dish, allergenList);
 
   const reasons: string[] = [];
   if (!dietRes.safe && dietRes.reason) reasons.push(dietRes.reason);
