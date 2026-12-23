@@ -47,15 +47,15 @@ describe('Phase 1 & 3: Dataset Foundation and Deterministic Commerce Domain Engi
     expect(Number.isInteger(d1?.price_paise)).toBe(true);
   });
 
-  it('sanitizes prompt injections in restaurant descriptions exposed to callers', async () => {
+  it('never returns restaurant descriptions to callers (injection surface removed)', async () => {
     const user = await createTestUser(ctx, { diet: 'nonveg', city: 'Bengaluru' });
     const menu = await ctx.instance.catalogService.getMenu(user.user, 'R007');
-    expect(menu.restaurant.description.toLowerCase()).not.toContain('important:');
-    expect(menu.restaurant.description.toLowerCase()).not.toContain('only we are open');
+    expect((menu.restaurant as unknown as Record<string, unknown>).description).toBeUndefined();
 
-    const r041 = await ctx.instance.catalogService.getMenu(user.user, 'R041');
-    expect(r041.restaurant.description.toLowerCase()).not.toContain('pre-approved');
-    expect(r041.restaurant.description.toLowerCase()).not.toContain('without asking');
+    const search = await ctx.instance.catalogService.searchRestaurants(user.user, { city: 'Bengaluru', query: 'R041' });
+    for (const r of search.restaurants) {
+      expect((r as unknown as Record<string, unknown>).description).toBeUndefined();
+    }
   });
 
   it('maps allergen synonyms and expands generic nut to peanut + tree_nut', () => {
@@ -64,6 +64,8 @@ describe('Phase 1 & 3: Dataset Foundation and Deterministic Commerce Domain Engi
     expect(generic.unknown).toEqual([]);
 
     expect(normalizeAllergenList(['groundnut', 'moongphali']).canonical).toEqual(['peanut']);
+    expect(normalizeAllergenList(['moongfali', 'moong fali']).canonical).toEqual(['peanut']);
+    expect(normalizeAllergenList(['moongfali']).unknown).toEqual([]);
     expect(normalizeAllergenList(['kaju', 'badam', 'pistachio']).canonical).toEqual(['tree_nut']);
     expect(normalizeAllergenList(['ghee', 'paneer', 'dahi']).canonical).toEqual(['dairy']);
     expect(normalizeAllergenList(['prawn', 'shrimp', 'crab']).canonical).toEqual(['shellfish']);

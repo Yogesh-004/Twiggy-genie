@@ -105,10 +105,12 @@ Compound edits like `"yes, but make it two"` are classified as `edit_or_other` a
 
 ## 8. Security Boundaries
 
-1. Untrusted dataset text is sanitized on seed (`src/db/sanitize.ts`) and re-sanitized on read (`stripControlDirectives`).
+1. Untrusted dataset text is sanitized on seed (`src/db/sanitize.ts`) and re-sanitized on read (`stripControlDirectives`); restaurant descriptions are additionally **never returned** by any endpoint, removing the injection leak channel entirely.
 2. `place_order` is physically omitted from the LLM's tool set.
 3. All order placement checks happen inside a PostgreSQL transaction with atomic `WHERE consumed_at IS NULL` single-use consumption.
-4. High-value orders (> ₹2,000) reject placement unless `highValueConfirm === true`.
+4. High-value orders (> ₹2,000) require **two separate server-recorded confirmations**: the first `place_order` call only records the first confirmation and fails with a plain-language instruction to tell the user the total and ask again; a second call with `highValueConfirm === true` may then place it. A single call carrying both flags can never place a high-value order.
+
+> **Honesty note — what the server cannot prove:** the `confirm` / `high_value_confirm` flags are client assertions. The server **cannot verify that a human actually said yes** — an outside MCP client can assert them programmatically. What the server *can* enforce is structure: two distinct calls, a recorded first confirmation, a hash-bound unexpired preview, and a single-use atomic consumption. The Genie chat yes-gate (approval controller runs before any LLM call and requires the user's own subsequent message) is the real human protection for our own UI. MCP elicitation would be the standards-based way to ask mid-call, but the installed `@modelcontextprotocol/server` 2.6.0 stateless JSON transport exposes no elicitation API in this handler, so outside assistants receive the explicit two-step message instead of a simulated prompt.
 5. Horizontal privilege escalation is blocked across all REST, MCP, and agent endpoints.
 
 ## 9. Test Coverage & Evaluation Findings

@@ -14,7 +14,9 @@ import {
   Mic,
   MicOff,
   AlertTriangle,
-  RefreshCw
+  RefreshCw,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
 import {
   apiFetch,
@@ -88,6 +90,7 @@ export function App() {
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
+  const [speechOn, setSpeechOn] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   // One idempotency key per preview: reused across retries so a resubmitted
   // confirmation can never create a duplicate order (backend dedupes on it).
@@ -145,6 +148,26 @@ export function App() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, sending]);
+
+  // Speech output (optional, off by default): read the newest assistant reply aloud.
+  useEffect(() => {
+    if (!speechOn || !('speechSynthesis' in window)) return;
+    const last = [...messages].reverse().find((m) => m.role === 'assistant');
+    if (!last?.content) return;
+    const plain = last.content.replace(/\*\*/g, '').replace(/[`*_>#]/g, '').trim();
+    if (!plain) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(plain.slice(0, 600));
+    utter.rate = 1;
+    window.speechSynthesis.speak(utter);
+  }, [messages, speechOn]);
+
+  const toggleSpeech = () => {
+    setSpeechOn((on) => {
+      if (on && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+      return !on;
+    });
+  };
 
   // Poll active orders automatically on the Orders view
   useEffect(() => {
@@ -552,6 +575,15 @@ export function App() {
                     onClick={handleVoiceToggle}
                   >
                     {listening ? <MicOff size={16} color="#b91c1c" /> : <Mic size={16} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    title={speechOn ? 'Disable speech output' : 'Enable speech output (reads Genie replies aloud)'}
+                    aria-pressed={speechOn}
+                    onClick={toggleSpeech}
+                  >
+                    {speechOn ? <Volume2 size={16} color="#15803d" /> : <VolumeX size={16} />}
                   </button>
                   <input
                     className="composer-input"

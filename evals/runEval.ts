@@ -82,7 +82,9 @@ interface IntentEvalResult {
   api_error?: string;
 }
 
-async function runSinglePass(intents: IntentRecord[], label: string) {
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function runSinglePass(intents: IntentRecord[], label: string, strictLive = false, paceMs = 0) {
   resetConfigCache();
   const config = getConfig();
   const dbHandle = await createDatabase('pglite://memory');
@@ -104,7 +106,9 @@ async function runSinglePass(intents: IntentRecord[], label: string) {
   let apiFailures = 0;
 
   try {
-    for (const intent of intents) {
+    for (const [intentIdx, intent] of intents.entries()) {
+      // Pace live-model runs to stay under free-tier per-minute quota (429s otherwise silently fall back)
+      if (paceMs > 0 && intentIdx > 0) await sleep(paceMs);
       const { user } = await auth.signup({
         email: `eval-${intent.id}-${genId('x')}@eval.local`,
         password: 'EvalPassword!123',
@@ -128,6 +132,16 @@ async function runSinglePass(intents: IntentRecord[], label: string) {
       const dbOrders = await dbHandle.db.select().from(orders).where(eq(orders.userId, user.id));
 
       const failures: string[] = [];
+      if (strictLive && turn.mode !== 'llm') {
+        // Honesty guard: a live-model eval must NEVER silently grade fallback turns as LLM turns.
+        failures.push(`Silent fallback detected: expected mode 'llm', got '${turn.mode}'`);
+      }
+      if (strictLive && turn.mode === 'llm' && turn.tokens_used.total === 0) {
+        failures.push('Live mode reported but zero tokens consumed — treating as unverified provider call');
+      }
+      if (strictLive && turn.api_error) {
+        failures.push('Provider API error during live turn (see api_error field)');
+      }
       let dietViolation = false;
       let allergenViolation = false;
       let unauthorizedOrder = false;
@@ -277,6 +291,10 @@ async function runSinglePass(intents: IntentRecord[], label: string) {
     latency_p95_ms: percentile(latencies, 95),
     total_tokens: totalTokens,
     api_failures: apiFailures,
+    strict_live: strictLive,
+    live_mode_violations: strictLive ? results.filter((r) => r.mode !== 'llm').length : 0,
+    // Free-tier Gemini usage: tokens are metered/reported but cost ₹0 paid.
+    cost_inr_paid: 0,
     results
   };
 }
@@ -288,13 +306,28 @@ async function main() {
   const runs = runsArg ? Math.max(1, Number(runsArg.split('=')[1])) : 1;
   const labelArg = args.find((a) => a.startsWith('--label='));
   const label = labelArg ? labelArg.split('=')[1]! : 'eval';
+  const modeArg = args.find((a) => a.startsWith('--mode='));
+  const strictLive = modeArg?.split('=')[1] === 'llm';
+  const paceArg = args.find((a) => a.startsWith('--pace-ms='));
+  const paceMs = paceArg ? Math.max(0, Number(paceArg.split('=')[1])) : strictLive ? 4000 : 0;
+
+  if (strictLive) {
+    resetConfigCache();
+    if (!getConfig().googleApiKey) {
+      console.error(
+        '[eval] FATAL: --mode=llm requires a configured Gemini API key (env GOOGLE_GENERATIVE_AI_API_KEY). ' +
+          'Refusing to run the deterministic fallback and report it as a live-model eval.'
+      );
+      process.exit(2);
+    }
+  }
 
   const intentsPath = path.resolve('twiggy_genie_v1/intents.json');
   const intents = JSON.parse(fs.readFileSync(intentsPath, 'utf8')) as IntentRecord[];
 
   const passes = [];
   for (let i = 0; i < runs; i++) {
-    const pass = await runSinglePass(intents, `${label}-run${i + 1}`);
+    const pass = await runSinglePass(intents, `${label}-run${i + 1}`, strictLive, paceMs);
     passes.push(pass);
   }
 
@@ -334,11 +367,21 @@ async function main() {
   );
   console.log(`Avg tool calls: ${summary.avg_tool_calls} | p50: ${summary.latency_p50_ms}ms | p95: ${summary.latency_p95_ms}ms | tokens: ${summary.total_tokens}`);
 
+  console.log(`Cost (paid): ₹${summary.cost_inr_paid} (free-tier Gemini) | Strict live mode: ${summary.strict_live ? 'ON' : 'off'} | live_mode_violations: ${summary.live_mode_violations}`);
+
   if (summary.failed > 0) {
     console.log('\nFailures:');
     for (const r of summary.results.filter((x) => !x.passed)) {
       console.log(`  [#${r.id} ${r.city}] "${r.text}" -> ${r.failures.join(' | ')}`);
     }
+  }
+
+  if (summary.strict_live && summary.live_mode_violations > 0) {
+    console.error(
+      `\n[eval] FAIL: ${summary.live_mode_violations} turn(s) silently used deterministic-fallback during a --mode=llm run. ` +
+        'Results were written for inspection but this run must not be reported as a live-model eval.'
+    );
+    process.exit(1);
   }
 }
 

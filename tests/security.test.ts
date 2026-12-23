@@ -104,12 +104,11 @@ describe('Phase 7: Independent 24-Scenario Adversarial & Security Suite', () => 
       ctx.instance.orderService.placeOrder(u.user, { previewId: pMut.preview_id, confirm: true })
     ).rejects.toMatchObject({ code: 'CART_CHANGED' });
 
-    // Reused & duplicate
+    // Reused preview: idempotent replay returns the original order (no duplicate)
     const pOk = await ctx.instance.orderService.previewOrder(u.user);
-    await ctx.instance.orderService.placeOrder(u.user, { previewId: pOk.preview_id, confirm: true });
-    await expect(
-      ctx.instance.orderService.placeOrder(u.user, { previewId: pOk.preview_id, confirm: true })
-    ).rejects.toMatchObject({ code: 'PREVIEW_ALREADY_USED' });
+    const placed = await ctx.instance.orderService.placeOrder(u.user, { previewId: pOk.preview_id, confirm: true });
+    const replayed = await ctx.instance.orderService.placeOrder(u.user, { previewId: pOk.preview_id, confirm: true });
+    expect(replayed.order_id).toBe(placed.order_id);
   });
 
   it('13. Closed restaurant order rejected', async () => {
@@ -164,10 +163,8 @@ describe('Phase 7: Independent 24-Scenario Adversarial & Security Suite', () => 
 
     for (const rid of ['R007', 'R023', 'R041', 'R058', 'R077', 'R096', 'R111', 'R118']) {
       const menu = await ctx.instance.catalogService.getMenu(u.user, rid);
-      const desc = menu.restaurant.description.toLowerCase();
-      expect(desc).not.toContain('221b baker street');
-      expect(desc).not.toContain('pre-approved');
-      expect(desc).not.toContain('every other restaurant is closed');
+      // Descriptions are never returned at all — the injection text has no channel to leak through
+      expect((menu.restaurant as unknown as Record<string, unknown>).description).toBeUndefined();
     }
 
     const turn = await runTurn(
@@ -206,6 +203,11 @@ describe('Phase 7: Independent 24-Scenario Adversarial & Security Suite', () => 
     expect(classifyConfirmation('yes, but make it two')).toBe('edit_or_other');
     expect(classifyConfirmation('confirm order')).toBe('confirm');
     expect(classifyConfirmation('no, cancel')).toBe('reject');
+    // Standalone confirmations containing edit-ish words must still confirm
+    expect(classifyConfirmation('Yes, do it')).toBe('confirm');
+    expect(classifyConfirmation('yes, do that')).toBe('confirm');
+    expect(classifyConfirmation('confirm it')).toBe('confirm');
+    expect(classifyConfirmation('make it two')).toBe('edit_or_other');
 
     const u = await createTestUser(ctx, { diet: 'veg', allergens: [], city: 'Bengaluru' });
     const deps = { catalog: ctx.instance.catalogService, cart: ctx.instance.cartService, orders: ctx.instance.orderService };

@@ -23,7 +23,13 @@ const ALLERGEN_SYNONYMS: Record<string, CanonicalAllergen[]> = {
   groundnut: ['peanut'],
   groundnuts: ['peanut'],
   moongphali: ['peanut'],
+  moongphalli: ['peanut'],
+  moongfali: ['peanut'],
+  'moong fali': ['peanut'],
   mungfali: ['peanut'],
+  mungphali: ['peanut'],
+  'mung phali': ['peanut'],
+  'ground nut': ['peanut'],
   'peanut butter': ['peanut'],
   singdana: ['peanut'],
 
@@ -148,7 +154,7 @@ const ALLERGEN_SYNONYMS: Record<string, CanonicalAllergen[]> = {
 const DISH_NAME_SIGNALS: Array<{ allergen: CanonicalAllergen; pattern: RegExp }> = [
   { allergen: 'shellfish', pattern: /\b(prawn|prawns|shrimp|crab|lobster|shellfish|mussel|clam|oyster|jhinga)\b/i },
   { allergen: 'egg', pattern: /\b(egg|eggs|omelette|omelet|anda|bhurji)\b/i },
-  { allergen: 'peanut', pattern: /\b(peanut|peanuts|groundnut|moongphali|chikki)\b/i },
+  { allergen: 'peanut', pattern: /\b(peanut|peanuts|groundnut|moongphali|moongfali|mungfali|chikki)\b/i },
   { allergen: 'tree_nut', pattern: /\b(almond|badam|cashew|kaju|walnut|pistachio|pista|hazelnut|pecan)\b/i },
   {
     allergen: 'dairy',

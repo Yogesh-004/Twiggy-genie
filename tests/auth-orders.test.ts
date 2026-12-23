@@ -117,21 +117,26 @@ describe('Phase 2 & 4: Authentication, User Isolation, Orders & Simulator', () =
       ctx.instance.orderService.placeOrder(user.user, { previewId: mutPreview.preview_id, confirm: true })
     ).rejects.toMatchObject({ code: 'CART_CHANGED' });
 
-    // 3. Concurrent double-order race: exactly ONE succeeds
+    // 3. Concurrent double-order race: both calls return the SAME single order
+    // (idempotent replay by preview — exactly one order is ever created)
     const racePreview = await ctx.instance.orderService.previewOrder(user.user);
     const [res1, res2] = await Promise.allSettled([
       ctx.instance.orderService.placeOrder(user.user, { previewId: racePreview.preview_id, confirm: true }),
       ctx.instance.orderService.placeOrder(user.user, { previewId: racePreview.preview_id, confirm: true })
     ]);
-    const fulfilled = [res1, res2].filter((r) => r.status === 'fulfilled');
-    const rejected = [res1, res2].filter((r) => r.status === 'rejected');
-    expect(fulfilled).toHaveLength(1);
-    expect(rejected).toHaveLength(1);
+    expect(res1.status).toBe('fulfilled');
+    expect(res2.status).toBe('fulfilled');
+    const raceOrderId = (res1 as PromiseFulfilledResult<Awaited<ReturnType<typeof ctx.instance.orderService.placeOrder>>>).value.order_id;
+    expect((res2 as PromiseFulfilledResult<Awaited<ReturnType<typeof ctx.instance.orderService.placeOrder>>>).value.order_id).toBe(raceOrderId);
 
-    // 4. Reusing preview fails
-    await expect(
-      ctx.instance.orderService.placeOrder(user.user, { previewId: racePreview.preview_id, confirm: true })
-    ).rejects.toMatchObject({ code: 'PREVIEW_ALREADY_USED' });
+    // 4. Reusing the preview returns the original order (safe retry), never a duplicate
+    const replay = await ctx.instance.orderService.placeOrder(user.user, {
+      previewId: racePreview.preview_id,
+      confirm: true
+    });
+    expect(replay.order_id).toBe(raceOrderId);
+    const allOrders = await ctx.instance.orderService.listOrders(user.user.id);
+    expect(allOrders.filter((o) => o.order_id === raceOrderId)).toHaveLength(1);
   });
 
   it('requires separate second confirmation for orders strictly above ₹2,000', async () => {

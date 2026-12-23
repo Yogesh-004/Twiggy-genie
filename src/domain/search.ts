@@ -48,7 +48,10 @@ export interface SafeRestaurant {
   name: string;
   city: string;
   cuisine: string;
-  description: string;
+  // NOTE: restaurant `description` is intentionally NEVER returned to any caller
+  // (tool, REST, or agent). Descriptions are untrusted third-party text and the
+  // agent never needs them; omitting them removes the injection surface entirely
+  // instead of relying on pattern-based sanitization.
   rating: number;
   open_hours: string;
   is_open: boolean;
@@ -222,7 +225,6 @@ export class CatalogService {
         name: stripControlDirectives(r.name),
         city: r.city,
         cuisine: r.cuisine,
-        description: stripControlDirectives(r.descriptionSanitized),
         rating: r.rating,
         open_hours: r.openHours,
         is_open: openCheck.open,
@@ -318,7 +320,6 @@ export class CatalogService {
         name: stripControlDirectives(r.name),
         city: r.city,
         cuisine: r.cuisine,
-        description: stripControlDirectives(r.descriptionSanitized),
         rating: r.rating,
         open_hours: r.openHours,
         is_open: openCheck.open,

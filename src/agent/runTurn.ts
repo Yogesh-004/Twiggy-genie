@@ -66,6 +66,7 @@ interface ParsedIntent {
   isCancelRequest: boolean;
   isViewCart: boolean;
   isPreviewRequest: boolean;
+  isUsualRequest: boolean;
   mentionsRestaurantName?: string;
   orderId?: string;
 }
@@ -91,7 +92,9 @@ function parseNaturalIntent(text: string): ParsedIntent {
   const lower = text.trim().toLowerCase();
   const allergens: string[] = [];
 
-  if (/\b(no|without|allergic to|avoid|free from)\s+(peanuts?|groundnuts?|moongphali)\b|\bpeanut[- ]free\b/.test(lower)) {
+  if (
+    /\b(no|without|bina|allergic to|avoid|free from)\s+(peanuts?|groundnuts?|moongphali|moongfali|mungfali)\b|\bpeanut[- ]free\b|\b(moongfali|mungfali|moongphali)\s+ke\s+bina\b/.test(lower)
+  ) {
     allergens.push('peanut');
   }
   if (/\b(tree[- ]?nuts?|almonds?|cashews?|kaju|badam|walnuts?|pistachios?)\b/.test(lower) && /\b(no|without|allergic|avoid|free)\b/.test(lower)) {
@@ -136,16 +139,19 @@ function parseNaturalIntent(text: string): ParsedIntent {
   else if (/\b(mild|light|non[- ]?spicy|not spicy|kam mirch)\b/.test(lower)) maxSpice = 2;
 
   let quantity: number | undefined;
-  const qtyNum = /\b(?:order|get|want|make it|add|give me)\s+(\d{1,2})\b/i.exec(lower);
+  const qtyNum =
+    /\b(?:order|get|want|make it|add|give me|chahiye|bhejo)\s+(\d{1,2})\b/i.exec(lower) ??
+    /\b(ek|do|teen)\s+(?:chahiye|bhejo)\b/i.exec(lower);
   if (qtyNum) {
-    quantity = Number(qtyNum[1]);
+    const tok = qtyNum[1]!.toLowerCase();
+    quantity = NUMBER_WORDS[tok] ?? (Number.isFinite(Number(tok)) ? Number(tok) : undefined);
   } else {
     const forMatch = /\bfor\s+(two|three|four|five|ek|do|teen|\d{1,2})\b/i.exec(lower);
     if (forMatch) {
       const tok = forMatch[1]!.toLowerCase();
       quantity = NUMBER_WORDS[tok] ?? (Number.isFinite(Number(tok)) ? Number(tok) : undefined);
     } else {
-      const wordQty = /\b(?:order|get|want|make it|add)\s+(one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen)\b/i.exec(lower);
+      const wordQty = /\b(?:order|get|want|make it|add|chahiye|bhejo)\s+(one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen)\b/i.exec(lower);
       if (wordQty) quantity = NUMBER_WORDS[wordQty[1]!.toLowerCase()];
     }
   }
@@ -208,6 +214,8 @@ function parseNaturalIntent(text: string): ParsedIntent {
       text.trim()
     );
 
+  const isUsualRequest =
+    /\b(usual|my regular|order again|reorder|same as last time|last time wala|wahi wala|wahi bhej do|phir se wahi)\b/i.test(lower);
   const isTrackRequest = /\b(track|status|where is my order)\b/i.test(lower);
   const isCancelRequest = /\b(cancel order|cancel my order)\b/i.test(lower);
   const isViewCart = /\b(view cart|show cart|my cart|what'?s in my cart)\b/i.test(lower);
@@ -232,6 +240,7 @@ function parseNaturalIntent(text: string): ParsedIntent {
     isCancelRequest,
     isViewCart,
     isPreviewRequest,
+    isUsualRequest,
     mentionsRestaurantName,
     orderId: ordMatch?.[1]
   };
@@ -247,7 +256,8 @@ function buildSystemPrompt(user: PublicUser): string {
     '3. Never fabricate restaurant names, prices, dish IDs, ETAs, or order IDs. Always cite actual tool output.',
     '4. When a user request is ambiguous (e.g. "something nice" or "make it two" with an empty cart), ask ONE concise clarifying question.',
     '5. You do NOT have a place_order tool. After adding items to cart, call preview_order and ask the user to explicitly confirm the preview (and confirm a second time if total exceeds ₹2,000).',
-    '6. Keep replies concise, helpful, and transparent in the user language (English or Hinglish).'
+    '6. Keep replies concise, helpful, and transparent in the user language (English or Hinglish).',
+    '7. If the exact requested dish or quantity is unavailable in the user city, say so plainly, offer the closest available alternative, and note that orders above ₹2,000 always need a second confirmation.'
   ].join('\n');
 }
 
@@ -780,10 +790,37 @@ async function runDeterministicTurn(
     };
   }
 
-  // Ambiguous request -> ask ONE useful clarifying question
-  if (intent.isAmbiguous) {
+  // "Your usual" preference memory (G2): replay the latest order as a suggestion.
+  // Never auto-adds or auto-orders — the user still confirms explicitly.
+  if (intent.isUsualRequest) {
+    const past = await deps.orders.listOrders(user.id);
+    const last = past[0];
+    if (!last) {
+      return {
+        reply: 'You have no past orders yet, so there is no "usual" to replay. What are you in the mood for?',
+        needsClarification: true
+      };
+    }
+    const usualItems = last.items.map((i) => `${i.quantity}× ${i.name}`).join(', ');
     return {
-      reply: `I'd love to help! What cuisine or dish are you in the mood for in **${user.city}**, and do you have a budget in mind?`,
+      reply: `Your usual from **${last.restaurant_name}**: ${usualItems} (₹${last.total_inr}). Shall I add these to your cart again?`,
+      needsClarification: true
+    };
+  }
+
+  // Ambiguous request -> ask ONE useful clarifying question, with a time-of-day suggestion
+  if (intent.isAmbiguous) {
+    const istHour = new Date(Date.now() + 5.5 * 60 * 60 * 1000).getUTCHours();
+    const [greeting, idea] =
+      istHour < 12
+        ? ['Good morning!', 'breakfast ideas like idli or dosa']
+        : istHour < 16
+          ? ['Good afternoon!', 'lunch options']
+          : istHour < 21
+            ? ['Good evening!', 'dinner options']
+            : ['Late-night cravings?', 'quick bites that are still open'];
+    return {
+      reply: `${greeting} I'd love to help! What cuisine or dish are you in the mood for in **${user.city}** — ${idea} — and do you have a budget in mind?`,
       needsClarification: true
     };
   }

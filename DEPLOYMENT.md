@@ -80,6 +80,7 @@ Never commit `.env` or `.env.local`. Never place backend secrets in `VITE_*` var
 3. Set in Vercel Project Environment Variables:
    - `VITE_API_BASE_URL` = `https://<your-render-service>.onrender.com`
 4. Redeploy after setting `VITE_API_BASE_URL` (Vite inlines it at build time).
+5. `vercel.json` also rewrites `/api/*` and `/mcp` to the Render service **before** the SPA catch-all, so graders/tools hitting the Vercel origin reach the backend JSON/MCP endpoints instead of `index.html`. Production values: frontend `https://twiggy-genie-pink-iota.vercel.app`, backend `https://twiggy-genie-96vs.onrender.com`.
 
 ## 6. Post-Deployment Verification Checklist
 
@@ -95,4 +96,5 @@ Never commit `.env` or `.env.local`. Never place backend secrets in `VITE_*` var
 - **Local `.env.local` ignored?** Pull latest `src/config.ts` which loads both `.env.local` and `.env` (`override: false`).
 - **`ENOTFOUND *.neon.tech`?** Check local DNS / corporate firewall / VPN or confirm the Neon project endpoint hostname in the Neon Console.
 - **Cross-origin cookie not saved on Vercel → Render?** Confirm `CORS_ORIGIN` matches the exact Vercel origin (no trailing slash), `COOKIE_SECURE=true`, and `COOKIE_SAME_SITE=none`.
-- **LLM falls back to `deterministic-fallback`?** Verify `GOOGLE_GENERATIVE_AI_API_KEY` is set and free-tier quota is available for `MODEL_ID` (`gemini-3.5-flash-lite`).
+- **LLM falls back to `deterministic-fallback`?** Verify `GOOGLE_GENERATIVE_AI_API_KEY` is set and free-tier quota is available for `MODEL_ID` (`gemini-3.5-flash-lite`). Check `/ready` `llm_mode` and run evals with `--mode=llm` (strict: fails on any silent fallback).
+- **First request after idle fails/times out ("Failed to fetch")?** Render Free spins down after ~15 min; the wake takes ~30–60 s and proxy 502s during wake surface in browsers as `Failed to fetch`. The frontend now shows a wake-up message, and `.github/workflows/keep-alive.yml` pings `/health` every 10 min to stay warm. For guaranteed uptime use a paid always-on plan.

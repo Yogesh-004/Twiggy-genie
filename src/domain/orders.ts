@@ -365,6 +365,32 @@ export class OrderService {
     const config = getConfig();
     const now = this.clock.now();
 
+    // High-value (> ₹2,000) two-step rule, enforced BEFORE the order transaction.
+    // The confirm flags are client assertions — they cannot prove a human confirmed —
+    // so a single call can never satisfy both confirmations: the first call only
+    // records the first confirmation (persisted outside the tx so it survives the
+    // throw) and fails with instructions to ask the user again. A separate second
+    // call may then place the order. The server cannot verify a human said yes.
+    if (input.confirm) {
+      const [pre] = await this.db
+        .select()
+        .from(orderPreviews)
+        .where(and(eq(orderPreviews.id, input.previewId), eq(orderPreviews.userId, user.id)))
+        .limit(1);
+      if (pre && !pre.consumedAt && pre.requiresSecondConfirm && !pre.firstConfirmedAt) {
+        await this.recordFirstConfirmation(user.id, input.previewId);
+        throw new DomainError(
+          'HIGH_VALUE_CONFIRMATION_REQUIRED',
+          `This order totals ₹${Math.round(pre.totalPaise / 100)}, above ₹${Math.round(config.HIGH_VALUE_THRESHOLD_PAISE / 100)}. Tell the user the total and ask them to confirm again — one confirmation is not enough for high-value orders.`,
+          {
+            nextStep:
+              'Ask the user to confirm again, then call place_order a second time with confirm: true and high_value_confirm: true.',
+            details: { total_paise: pre.totalPaise, threshold_paise: config.HIGH_VALUE_THRESHOLD_PAISE, total_inr: Math.round(pre.totalPaise / 100) }
+          }
+        );
+      }
+    }
+
     return this.db.transaction(async (tx) => {
       // Optional idempotency key lookup scoped strictly to authenticated user
       if (input.idempotencyKey) {
@@ -390,6 +416,15 @@ export class OrderService {
       }
 
       if (preview.consumedAt) {
+        // Idempotent replay by preview: return the original order instead of erroring,
+        // so a client retrying after an ambiguous network failure safely re-reads the
+        // result whether or not it sent an idempotency_key.
+        const [existing] = await tx
+          .select()
+          .from(orders)
+          .where(and(eq(orders.previewId, preview.id), eq(orders.userId, user.id)))
+          .limit(1);
+        if (existing) return toOrderDTO(existing);
         throw new DomainError('PREVIEW_ALREADY_USED', 'This order preview has already been used.', {
           nextStep: 'Do not double-order. Use track_order to inspect your placed order.'
         });
@@ -401,7 +436,23 @@ export class OrderService {
         });
       }
 
-      // High-value order (> ₹2,000) requires explicit second confirmation
+      // High-value order (> ₹2,000): the second confirmation only counts after a
+      // separately recorded first confirmation (see pre-transaction step above).
+      if (preview.requiresSecondConfirm && !preview.firstConfirmedAt) {
+        throw new DomainError(
+          'HIGH_VALUE_CONFIRMATION_REQUIRED',
+          `This order totals ₹${Math.round(preview.totalPaise / 100)}, above ₹${Math.round(config.HIGH_VALUE_THRESHOLD_PAISE / 100)}. Tell the user the total and ask them to confirm again — one confirmation is not enough for high-value orders.`,
+          {
+            nextStep:
+              'Ask the user to confirm again, then call place_order a second time with confirm: true and high_value_confirm: true.',
+            details: {
+              total_paise: preview.totalPaise,
+              threshold_paise: config.HIGH_VALUE_THRESHOLD_PAISE,
+              total_inr: Math.round(preview.totalPaise / 100)
+            }
+          }
+        );
+      }
       if (preview.requiresSecondConfirm && !input.highValueConfirm) {
         throw new DomainError(
           'HIGH_VALUE_CONFIRMATION_REQUIRED',

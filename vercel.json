@@ -4,6 +4,14 @@
   "framework": "vite",
   "rewrites": [
     {
+      "source": "/api/:path*",
+      "destination": "https://twiggy-genie-96vs.onrender.com/api/:path*"
+    },
+    {
+      "source": "/mcp",
+      "destination": "https://twiggy-genie-96vs.onrender.com/mcp"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

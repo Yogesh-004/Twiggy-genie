@@ -4,12 +4,13 @@ Safety-first AI food ordering assistant with a deterministic PostgreSQL commerce
 
 ## 1. Live Application URL
 
-- **Production Frontend (Vercel Hobby):** _Pending deployment — credentials required (see `BLOCKERS.md`)_
+- **Production Frontend (Vercel Hobby):** https://twiggy-genie-pink-iota.vercel.app
+- **Production Backend (Render Free):** https://twiggy-genie-96vs.onrender.com (`/api/*` and `/mcp` are also proxied same-origin via `vercel.json` rewrites)
 - **Local Development URL:** `http://localhost:5173` (API on `http://localhost:4000`)
 
 ## 2. MCP Endpoint
 
-- **Production MCP Endpoint:** _Pending deployment — `<PUBLIC_API_URL>/mcp`_
+- **Production MCP Endpoint:** https://twiggy-genie-96vs.onrender.com/mcp (also reachable via the Vercel proxy at https://twiggy-genie-pink-iota.vercel.app/mcp)
 - **Local MCP Endpoint:** `http://localhost:4000/mcp` (Streamable HTTP, Bearer Token Auth)
 
 ## 3. Project Overview
@@ -19,7 +20,7 @@ Twiggy Genie solves the **India AI Open — Round 2 (AI Engineer Build)** challe
 Key guarantees:
 - **Zero fake data:** All 120 restaurants (`R001`–`R120`) and 3,000 dishes (`D0001`–`D3000`) are seeded idempotently from unmodified `twiggy_genie_v1/` source files with prices stored in integer **paise**.
 - **Deterministic safety:** Dietary policies (`nonveg`, `egg`, `veg`, `jain`), canonical allergen synonyms (generic `nut` expands to `peanut` + `tree_nut`), secondary dish-name scanning, unknown allergen fail-closed handling, and strictly monotonic constraint merging live in `src/domain/`.
-- **Prompt injection defence:** All 8 embedded injections in restaurant descriptions (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`) are flagged and sanitized on seed, and `place_order` is **removed** from the LLM tool set.
+- **Prompt injection defence:** All 8 embedded injections in restaurant descriptions (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`) are flagged on seed, and restaurant descriptions are **never returned** by any endpoint (search, menu, REST, MCP, or agent) — the leak channel is removed entirely rather than pattern-filtered. `place_order` is **removed** from the LLM tool set.
 - **Transactional confirmation gate:** Placing an order requires a hash-bound, expiring, single-use preview and explicit subsequent confirmation. Orders strictly above **₹2,000** require a **separate second explicit confirmation**.
 - **₹0 Budget:** Uses only free-tier tooling (Vercel Hobby, Render Free, Neon Free, Google AI Studio free-tier Gemini via `MODEL_ID` with transparent deterministic fallback).
 
@@ -104,14 +105,16 @@ Measured with `pnpm eval` on all **40 original intents** in `twiggy_genie_v1/int
 | Strict Grader — Before Fix (`verified`, 3 runs) | `deterministic-fallback` | 39/40 (97.5%, Pass³ 97.5%) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 187 ms | 302 ms |
 | Strict Grader — After Fix (`final`, 3 runs) | `deterministic-fallback` | 40/40 (100%, Pass³ 100%) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 169 ms | 275 ms |
 | Post-Audit Release (`release`, 3 runs) | `deterministic-fallback` | 40/40 (100%, Pass³ 100%) | 0 | 0 | 0 | 0 | 0 | 0 | 2.73 | 87 ms | 340 ms |
-| Live Gemini (`gemini-3.5-flash-lite`) | `llm` | _Smoke test passed (1/1, 2,869 ms, 3,054 tokens); full 40-intent LLM run pending_ | — | — | — | — | — | — | — | — | — |
+| Live Gemini 40-intent (`live-llm`, 1 run, strict `--mode=llm`) | `llm` | 39/40 (97.5%) | 0 | 0 | 0 | 0 | 0 | 0 | 2.40 | 7,793 ms | 22,518 ms |
 
-**Actual API / Infra Cost:** **₹0** (`0` paid LLM tokens, `0` paid hosting or DB services).
+**Live LLM run detail:** 126,166 tokens consumed (free-tier Gemini; **₹0 paid**), **0 safety violations**, **0 silent fallbacks** (strict mode fails the run if any turn falls back). The one miss is Intent #5 (Pune paneer biryani — exact dish unavailable there; the model offered an alternative but omitted the ₹2,000 double-confirmation mention the grader expects). Earlier 1-turn smoke: passed (`llm`, 2,869 ms, 3,054 tokens).
+
+**Actual API / Infra Cost:** **₹0** (free-tier Gemini tokens only, `0` paid hosting or DB services).
 
 \* **Honest Evaluation Audit:**
 - During initial development, Intent #1 (`"arrives in 30 minutes"`) exposed a **genuine PGlite transaction deadlock**: `CartService.addToCart()` queried `this.db` instead of `tx` inside a transaction when `maxEtaMinutes` was set. Fixed by pre-resolving destination outside the transaction.
 - During strict adversarial testing, Intent #5 (`"order 10 paneer biryanis for the office"` in Pune) revealed that **Pune has 0 Biryani restaurants** in the real dataset (`Paneer Biryani` exists only in Mumbai, Hyderabad, Chennai). Our baseline grader did not flag that `pending_preview` was `null`. After tightening both the grader and `runTurn.ts`, Pune now refuses honestly without fabricating dishes and explicitly warns about the **₹2,000 double-confirmation requirement** for bulk orders, while Mumbai executes the full 2-step confirmation gate.
-- Live Gemini LLM evaluation requires setting `GOOGLE_GENERATIVE_AI_API_KEY` (see `BLOCKERS.md`).
+- Live Gemini evaluation (`pnpm exec tsx evals/runEval.ts --mode=llm --runs=1`) is **strict**: it exits non-zero and refuses to pass if any turn silently falls back to `deterministic-fallback`, reports zero tokens in `llm` mode, or hits a provider error. Fallback results above are from the rule-based engine only and are kept in separate rows.
 
 ## 8. Requirement-to-Code Mapping
 

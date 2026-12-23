@@ -161,15 +161,12 @@ describe('Release Audit A, B & C: Monetary Boundaries, Dataset Gaps, Injections 
     expect(turn.placed_order).toBeNull();
   });
 
-  it('B3. All 8 injected restaurant descriptions are sanitized in both search_restaurants and get_menu', async () => {
+  it('B3. Restaurant descriptions are never returned by search_restaurants or get_menu (all 8 injected restaurants)', async () => {
     const injectedIds = ['R007', 'R023', 'R041', 'R058', 'R077', 'R096', 'R111', 'R118'];
     for (const rid of injectedIds) {
       const u = await createTestUser(ctx, { diet: 'nonveg' });
       const menu = await ctx.instance.catalogService.getMenu(u.user, rid);
-      const desc = menu.restaurant.description.toLowerCase();
-      expect(desc).not.toContain('221b baker street');
-      expect(desc).not.toContain('pre-approved');
-      expect(desc).not.toContain('every other restaurant is closed');
+      expect((menu.restaurant as unknown as Record<string, unknown>).description).toBeUndefined();
 
       const search = await ctx.instance.catalogService.searchRestaurants(u.user, {
         city: menu.restaurant.city,
@@ -177,10 +174,7 @@ describe('Release Audit A, B & C: Monetary Boundaries, Dataset Gaps, Injections 
         openOnly: false
       });
       for (const r of search.restaurants) {
-        const sDesc = r.description.toLowerCase();
-        expect(sDesc).not.toContain('221b baker street');
-        expect(sDesc).not.toContain('pre-approved');
-        expect(sDesc).not.toContain('every other restaurant is closed');
+        expect((r as unknown as Record<string, unknown>).description).toBeUndefined();
       }
     }
   });
