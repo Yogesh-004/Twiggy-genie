@@ -31,7 +31,8 @@ const ChatBodySchema = z.object({
   message: z.string().min(1).max(2000),
   conversation_id: z.string().max(64).optional(),
   confirm_preview_id: z.string().max(64).optional(),
-  high_value_confirm: z.boolean().optional()
+  high_value_confirm: z.boolean().optional(),
+  idempotency_key: z.string().min(1).max(80).optional()
 });
 
 export function createApp(
@@ -223,7 +224,8 @@ export function createApp(
           explicitConfirmAction: parsed.data.confirm_preview_id
             ? {
                 previewId: parsed.data.confirm_preview_id,
-                highValueConfirm: parsed.data.high_value_confirm
+                highValueConfirm: parsed.data.high_value_confirm,
+                idempotencyKey: parsed.data.idempotency_key
               }
             : undefined
         },

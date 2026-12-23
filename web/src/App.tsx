@@ -20,6 +20,7 @@ import {
   apiFetch,
   getMcpEndpointUrl,
   setCsrfToken,
+  SERVER_WAKING_MESSAGE,
   type ApiTokenInfo,
   type CartView,
   type DietType,
@@ -88,6 +89,16 @@ export function App() {
   const [chatError, setChatError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  // One idempotency key per preview: reused across retries so a resubmitted
+  // confirmation can never create a duplicate order (backend dedupes on it).
+  const confirmKeysRef = useRef<Map<string, string>>(new Map());
+  const getConfirmKey = (previewId: string): string => {
+    const existing = confirmKeysRef.current.get(previewId);
+    if (existing) return existing;
+    const key = crypto.randomUUID();
+    confirmKeysRef.current.set(previewId, key);
+    return key;
+  };
 
   const loadCart = useCallback(async () => {
     try {
@@ -188,6 +199,7 @@ export function App() {
     if (!confirmOpts) setInput('');
 
     try {
+      const idempotencyKey = confirmOpts ? getConfirmKey(confirmOpts.previewId) : undefined;
       const res = await apiFetch<{
         conversation_id: string;
         message_id: string;
@@ -204,7 +216,8 @@ export function App() {
           message: trimmed,
           conversation_id: conversationId,
           confirm_preview_id: confirmOpts?.previewId,
-          high_value_confirm: confirmOpts?.highValueConfirm
+          high_value_confirm: confirmOpts?.highValueConfirm,
+          idempotency_key: idempotencyKey
         })
       });
 
@@ -225,10 +238,21 @@ export function App() {
       ]);
 
       if (res.placed_order) {
+        if (confirmOpts) confirmKeysRef.current.delete(confirmOpts.previewId);
         void loadOrders();
       }
     } catch (err) {
-      setChatError(err instanceof Error ? err.message : 'Unable to reach Twiggy Genie server.');
+      if (confirmOpts && err instanceof Error && err.message === SERVER_WAKING_MESSAGE) {
+        // Ambiguous outcome: the confirmation may or may not have been processed.
+        // Never auto-retry blindly — refresh Orders so the user can see whether it landed.
+        // A manual retry reuses the same idempotency key, so it cannot duplicate the order.
+        void loadOrders();
+        setChatError(
+          `${SERVER_WAKING_MESSAGE} We could not confirm whether your order went through — please check the Orders page before retrying. If it is not there, confirming again is safe and will not create a duplicate.`
+        );
+      } else {
+        setChatError(err instanceof Error ? err.message : 'Unable to reach Twiggy Genie server.');
+      }
     } finally {
       setSending(false);
     }

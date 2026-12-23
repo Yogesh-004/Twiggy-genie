@@ -24,6 +24,7 @@ export interface RunTurnInput {
   explicitConfirmAction?: {
     previewId: string;
     highValueConfirm?: boolean;
+    idempotencyKey?: string;
   };
   forceDeterministic?: boolean;
 }
@@ -414,13 +415,15 @@ export async function runTurn(
         {
           preview_id: confirmAction.previewId,
           confirm: true,
-          high_value_confirm: confirmAction.highValueConfirm ?? false
+          high_value_confirm: confirmAction.highValueConfirm ?? false,
+          idempotency_key: confirmAction.idempotencyKey
         },
         () =>
           deps.orders.placeOrder(user, {
             previewId: confirmAction.previewId,
             confirm: true,
             highValueConfirm: confirmAction.highValueConfirm,
+            idempotencyKey: confirmAction.idempotencyKey,
             enforceHours: deps.enforceHours
           })
       );

@@ -110,6 +110,10 @@ export interface ApiTokenInfo {
 
 const API_BASE = ((import.meta as { env?: Record<string, string> }).env?.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 
+/** Shown when the free-tier backend is asleep/restarting instead of a raw "Failed to fetch". */
+export const SERVER_WAKING_MESSAGE =
+  'Our server is waking up. Please wait approximately 30 seconds, then try again.';
+
 let csrfToken: string | null = null;
 
 export function setCsrfToken(tok: string | null) {
@@ -126,11 +130,24 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     headers.set('X-CSRF-Token', csrfToken);
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers,
-    credentials: 'include'
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers,
+      credentials: 'include'
+    });
+  } catch (err) {
+    // Network-level rejection (e.g. proxy 502 with no CORS headers while Render wakes the service)
+    if (err instanceof TypeError) {
+      throw new Error(SERVER_WAKING_MESSAGE);
+    }
+    throw err;
+  }
+
+  if (res.status === 502 || res.status === 503 || res.status === 504) {
+    throw new Error(SERVER_WAKING_MESSAGE);
+  }
 
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
