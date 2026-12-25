@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { HERO_VISUAL, SHOWCASE_CATEGORIES, SHOWCASE_DISHES } from '../utils/foodImages';
+import { getIstMealPeriod, getMsUntilNextMealBoundary } from '../../../src/clock';
 
 interface LandingPageProps {
   onStartOrdering: (prefillPrompt?: string) => void;
@@ -34,6 +35,39 @@ export function LandingPage({
   onOpenApp,
   isAuthenticated = false
 }: LandingPageProps) {
+  const [mealPeriod, setMealPeriod] = useState(() => getIstMealPeriod(new Date()));
+
+  useEffect(() => {
+    let timeoutId: number | undefined;
+
+    const scheduleNext = () => {
+      const now = new Date();
+      setMealPeriod(getIstMealPeriod(now));
+      // Add a small 100ms buffer so the callback executes cleanly inside the new boundary minute.
+      const delayMs = getMsUntilNextMealBoundary(now) + 100;
+      timeoutId = window.setTimeout(scheduleNext, delayMs);
+    };
+
+    const refreshNow = () => {
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+      scheduleNext();
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refreshNow();
+    };
+
+    timeoutId = window.setTimeout(scheduleNext, getMsUntilNextMealBoundary(new Date()) + 100);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', refreshNow);
+
+    return () => {
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', refreshNow);
+    };
+  }, []);
+
   return (
     <div className="tg-landing">
       {/* Navigation */}
@@ -79,7 +113,7 @@ export function LandingPage({
                 <Sparkles size={14} /> AI Food Concierge · Built on MCP v2
               </div>
               <h1 className="tg-hero-title">
-                Order dinner by <em>conversation.</em> Safely.
+                Order {mealPeriod.mealPhrase} by <em>conversation.</em> Safely.
               </h1>
               <p className="tg-hero-sub">
                 Tell Twiggy Genie what you crave, your budget, and how fast you want it. Every dish is checked server-side against your diet and allergies — and nothing is ever placed without your explicit confirmation.
