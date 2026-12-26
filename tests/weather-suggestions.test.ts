@@ -279,8 +279,66 @@ describe('Optional Bonus: Open-Meteo Weather-Aware Suggestions (isolated, zero-r
       onFailure
     }).getCurrentWeather({ lat: 13.08, lng: 80.27 });
 
-    expect(logs.map((l) => l.reason)).toEqual(['timeout', 'http_error', 'schema_invalid', 'network_error']);
-    expect(logs[1]?.status).toBe(503);
-    expect(logs[0]?.detail).toBe('exceeded_25ms');
+    const omLogs = logs.filter((l) => l.provider === 'open-meteo');
+    expect(omLogs.map((l) => l.reason)).toEqual(['timeout', 'http_error', 'schema_invalid', 'network_error']);
+    expect(omLogs[1]?.status).toBe(503);
+    expect(omLogs[0]?.detail).toBe('exceeded_25ms');
+  });
+
+  it('falls back to MET Norway on Open-Meteo HTTP 429 and applies cooldown to avoid hammering rate-limited IP', async () => {
+    const clock = new FrozenClock('2026-12-26T14:30:00.000Z'); // 20:00 IST (dinner)
+    const calledUrls: string[] = [];
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async (input) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.includes('api.open-meteo.com')) {
+        return new Response('rate limited', { status: 429 });
+      }
+      if (url.includes('api.met.no')) {
+        return new Response(
+          JSON.stringify({
+            properties: {
+              timeseries: [
+                {
+                  data: {
+                    instant: { details: { air_temperature: 24.9 } },
+                    next_1_hours: {
+                      summary: { symbol_code: 'lightrain' },
+                      details: { precipitation_amount: 0.4 }
+                    },
+                    next_6_hours: {
+                      summary: { symbol_code: 'rain' },
+                      details: { precipitation_amount: 2.0 }
+                    }
+                  }
+                }
+              ]
+            }
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    const user = await createTestUser(ctx, { diet: 'veg', allergens: ['peanut'], city: 'Bengaluru' });
+    const ws = new WeatherService({ fetchFn: fetchMock, clock, onFailure: () => {} });
+
+    const first = await ws.getSuggestions({ user: user.user, catalog: ctx.instance.catalogService, limit: 3 });
+    expect(first.weather_available).toBe(true);
+    expect(first.source).toBe('met-no');
+    expect(first.weather?.temperature_c).toBe(24.9);
+    expect(first.weather?.precipitation_mm).toBe(0.4);
+    expect(first.weather?.condition).toBe('rainy');
+    expect(first.suggestions.length).toBeGreaterThan(0);
+
+    const openMeteoCallsAfterFirst = calledUrls.filter((u) => u.includes('api.open-meteo.com')).length;
+    expect(openMeteoCallsAfterFirst).toBe(1);
+
+    // Different city within 10-min 429 cooldown -> must skip Open-Meteo and call MET Norway directly
+    await ws.getCurrentWeather({ lat: 19.076, lng: 72.8777 });
+    const openMeteoCallsAfterSecond = calledUrls.filter((u) => u.includes('api.open-meteo.com')).length;
+    expect(openMeteoCallsAfterSecond).toBe(1);
+    expect(calledUrls.filter((u) => u.includes('api.met.no')).length).toBe(2);
   });
 });
