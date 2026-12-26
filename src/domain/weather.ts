@@ -50,6 +50,15 @@ const RAINY_WMO_CODES = new Set([
 export const HOT_TEMP_C = 32;
 export const COLD_TEMP_C = 22;
 export const RAIN_PROB_THRESHOLD_PCT = 60;
+export const DEFAULT_WEATHER_TIMEOUT_MS = 8000;
+
+export interface WeatherFailureLog {
+  reason: 'http_error' | 'schema_invalid' | 'timeout' | 'network_error';
+  coords: string;
+  elapsed_ms: number;
+  status?: number;
+  detail?: string;
+}
 
 export function classifyWeatherCondition(input: {
   temperatureC: number;
@@ -117,10 +126,11 @@ export interface WeatherServiceOptions {
   ttlMs?: number;
   timeoutMs?: number;
   enabled?: boolean;
+  onFailure?: (info: WeatherFailureLog) => void;
 }
 
 /**
- * Isolated Open-Meteo weather client with TTL caching, strict timeout, and graceful fallback.
+ * Isolated Open-Meteo weather client with TTL caching, configurable timeout, and graceful fallback.
  * Never throws or blocks commerce/recommendation endpoints when weather is unavailable.
  */
 export class WeatherService {
@@ -129,14 +139,22 @@ export class WeatherService {
   private readonly ttlMs: number;
   private readonly timeoutMs: number;
   private readonly enabled: boolean;
+  private readonly onFailure: (info: WeatherFailureLog) => void;
   private readonly cache = new Map<string, CacheEntry>();
 
   constructor(options: WeatherServiceOptions = {}) {
     this.fetchFn = options.fetchFn ?? globalThis.fetch;
     this.clock = options.clock ?? systemClock;
     this.ttlMs = options.ttlMs ?? 30 * 60 * 1000; // 30 minutes
-    this.timeoutMs = options.timeoutMs ?? 3000;    // 3 seconds
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_WEATHER_TIMEOUT_MS; // 8 seconds
     this.enabled = options.enabled ?? true;
+    this.onFailure =
+      options.onFailure ??
+      ((info) => {
+        if (process.env.NODE_ENV !== 'test') {
+          console.warn('[weather] Open-Meteo fetch failed:', JSON.stringify(info));
+        }
+      });
   }
 
   private cacheKey(lat: number, lng: number): string {
@@ -169,17 +187,35 @@ export class WeatherService {
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
+    const startedMs = Date.now();
 
     try {
       const res = await this.fetchFn(url, {
         method: 'GET',
+        headers: { Accept: 'application/json' },
         signal: controller.signal
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        this.onFailure({
+          reason: 'http_error',
+          coords: key,
+          elapsed_ms: Date.now() - startedMs,
+          status: res.status
+        });
+        return null;
+      }
 
       const raw = await res.json();
       const parsed = OpenMeteoResponseSchema.safeParse(raw);
-      if (!parsed.success) return null;
+      if (!parsed.success) {
+        this.onFailure({
+          reason: 'schema_invalid',
+          coords: key,
+          elapsed_ms: Date.now() - startedMs,
+          detail: parsed.error.issues.map((i) => `${i.path.join('.')}:${i.code}`).join(',').slice(0, 160)
+        });
+        return null;
+      }
 
       const tempC = parsed.data.current.temperature_2m;
       const precipMm = parsed.data.current.precipitation;
@@ -205,7 +241,18 @@ export class WeatherService {
 
       this.cache.set(key, { snapshot, expiresAtMs: nowMs + this.ttlMs });
       return snapshot;
-    } catch {
+    } catch (err) {
+      const isTimeout =
+        controller.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError');
+      const errName = err instanceof Error ? err.name : 'Error';
+      const errMsg = err instanceof Error ? err.message.slice(0, 120) : 'Unknown error';
+      this.onFailure({
+        reason: isTimeout ? 'timeout' : 'network_error',
+        coords: key,
+        elapsed_ms: Date.now() - startedMs,
+        detail: isTimeout ? `exceeded_${this.timeoutMs}ms` : `${errName}:${errMsg}`
+      });
       // Timeout, DNS, offline, or malformed JSON — gracefully degrade to time-of-day suggestions.
       return null;
     } finally {

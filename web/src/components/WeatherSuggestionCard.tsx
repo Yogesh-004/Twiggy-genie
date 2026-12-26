@@ -36,17 +36,32 @@ export function WeatherSuggestionCard({
 
   useEffect(() => {
     let active = true;
-    apiFetch<WeatherSuggestionPayload>('/api/suggestions/weather?limit=3')
-      .then((res) => {
-        if (active && res.enabled && res.weather_available && res.weather) {
-          setData(res);
-        }
-      })
-      .catch(() => {
-        // Optional contextual enhancement — silently skip if weather API is unavailable.
-      });
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    setData(null);
+
+    const loadWeather = (allowRetry: boolean) => {
+      apiFetch<WeatherSuggestionPayload>('/api/suggestions/weather?limit=3')
+        .then((res) => {
+          if (!active) return;
+          if (res.enabled && res.weather_available && res.weather) {
+            setData(res);
+          } else if (res.enabled && allowRetry) {
+            retryTimer = setTimeout(() => loadWeather(false), 4000);
+          }
+        })
+        .catch(() => {
+          if (!active) return;
+          if (allowRetry) {
+            retryTimer = setTimeout(() => loadWeather(false), 4000);
+          }
+        });
+    };
+
+    loadWeather(true);
+
     return () => {
       active = false;
+      if (retryTimer !== null) clearTimeout(retryTimer);
     };
   }, [city]);
 
