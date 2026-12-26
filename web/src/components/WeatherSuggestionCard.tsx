@@ -5,7 +5,7 @@ import { apiFetch } from '../api';
 interface WeatherSuggestionPayload {
   enabled: boolean;
   weather_available: boolean;
-  source: 'open-meteo' | 'time-of-day-fallback';
+  source: 'open-meteo' | 'met-no' | 'time-of-day-fallback';
   meal_period: {
     period: string;
     displayName: string;
