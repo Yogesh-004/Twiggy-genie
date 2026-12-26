@@ -268,6 +268,50 @@ function buildSystemPrompt(user: PublicUser): string {
   ].join('\n');
 }
 
+export function appendHighValueNoticeIfNeeded(params: {
+  reply: string;
+  message: string;
+  pending: OrderPreviewDTO | null;
+  thresholdPaise?: number;
+}): string {
+  const thresholdPaise = params.thresholdPaise ?? getConfig().HIGH_VALUE_THRESHOLD_PAISE;
+  const thresholdInr = Math.round(thresholdPaise / 100);
+  const nearThresholdPaise = Math.round(thresholdPaise * 0.85);
+  const baseReply = params.reply;
+
+  const alreadyDisclosesDoubleConfirm =
+    /2,?000/.test(baseReply) && /\b(two|second|double)\b/i.test(baseReply);
+  if (alreadyDisclosesDoubleConfirm) return baseReply;
+
+  let shouldAppend = Boolean(
+    params.pending &&
+      (params.pending.requires_second_confirm || params.pending.total_paise >= nearThresholdPaise)
+  );
+
+  if (!shouldAppend && !params.pending) {
+    const parsedQty = parseNaturalIntent(params.message).quantity;
+    if (parsedQty && parsedQty > 1) {
+      const mentionedPrices = [
+        ...(baseReply.match(/₹\s*(\d{2,5})/g) ?? []),
+        ...(params.message.match(/₹\s*(\d{2,5})/g) ?? [])
+      ].map((m) => Number(m.replace(/[^\d]/g, '')));
+
+      if (mentionedPrices.length > 0) {
+        shouldAppend = mentionedPrices.some(
+          (inr) => calculateTotals(inr * 100 * parsedQty).totalPaise >= nearThresholdPaise
+        );
+      } else {
+        // Without a known price, only warn on large bulk quantities (e.g. "10 paneer biryanis"),
+        // never on small requests like "2 dosas, what's spicy?".
+        shouldAppend = parsedQty >= 5;
+      }
+    }
+  }
+
+  if (!shouldAppend) return baseReply;
+  return `${baseReply.trimEnd()}\n\n**Note:** Any order whose final total payable exceeds **₹${thresholdInr.toLocaleString('en-IN')}** requires **two separate explicit confirmations** before placing.`;
+}
+
 function mapPreviewDto(p: NonNullable<Awaited<ReturnType<DomainDeps['orders']['getLatestActivePreview']>>>): OrderPreviewDTO {
   const config = getConfig();
   return {
@@ -700,14 +744,20 @@ export async function runTurn(
         const promptTokens = result.usage?.inputTokens ?? 0;
         const completionTokens = result.usage?.outputTokens ?? 0;
         const pending = latestPreview as OrderPreviewDTO | null;
+        const baseReply = result.text || 'I checked our safe options for you. Would you like to preview an order?';
+        const finalReply = appendHighValueNoticeIfNeeded({
+          reply: baseReply,
+          message,
+          pending
+        });
 
         return finalize({
-          reply: result.text || 'I checked our safe options for you. Would you like to preview an order?',
+          reply: finalReply,
           mode: 'llm',
           pendingPreview: pending,
           needsConfirmation: Boolean(pending),
           needsSecondConfirmation: Boolean(pending?.requires_second_confirm),
-          needsClarification: !pending && result.text.includes('?'),
+          needsClarification: !pending && baseReply.includes('?'),
           tokens: {
             prompt: promptTokens,
             completion: completionTokens,
