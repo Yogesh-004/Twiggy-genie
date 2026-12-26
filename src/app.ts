@@ -14,6 +14,8 @@ import { CartService } from './domain/cart.js';
 import { OrderService } from './domain/orders.js';
 import { DomainError } from './domain/errors.js';
 import { createApiRouter } from './api/routes.js';
+import { createBonusRouter } from './api/weatherRoutes.js';
+import { WeatherService } from './domain/weather.js';
 import { createMcpExpressHandler } from './mcp/server.js';
 import { runTurn } from './agent/runTurn.js';
 import { getConfig } from './config.js';
@@ -37,7 +39,7 @@ const ChatBodySchema = z.object({
 
 export function createApp(
   dbHandle: DatabaseHandle,
-  options?: { clock?: Clock; enforceHours?: boolean; disableRateLimit?: boolean }
+  options?: { clock?: Clock; enforceHours?: boolean; disableRateLimit?: boolean; weatherService?: WeatherService }
 ): AppInstance {
   const config = getConfig();
   const clock = options?.clock ?? systemClock;
@@ -144,13 +146,29 @@ export function createApp(
     }
   });
 
-  // REST API
+  // REST API (existing contracts untouched)
   app.use(
     '/api',
     createApiRouter({
       authService,
       deps,
       onPingDb: () => dbHandle.ping()
+    })
+  );
+
+  // Additive optional bonus routes (feature-flagged, zero DB migrations, graceful fallback)
+  const weatherService =
+    options?.weatherService ??
+    new WeatherService({
+      clock,
+      enabled: process.env.ENABLE_WEATHER_SUGGESTIONS !== 'false'
+    });
+  app.use(
+    '/api',
+    createBonusRouter({
+      authService,
+      deps,
+      weatherService
     })
   );
 

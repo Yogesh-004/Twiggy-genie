@@ -29,6 +29,7 @@ import {
   type UserProfile
 } from '../api';
 import { getDishVisual, SHOWCASE_DISHES } from '../utils/foodImages';
+import { WeatherSuggestionCard } from './WeatherSuggestionCard';
 
 const ORDER_STEPS = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'] as const;
 
@@ -385,6 +386,8 @@ export function ChatView({
               <p>
                 Search naturally, set a budget or spice level, or use the mic. Nothing is ordered until you approve the preview.
               </p>
+
+              <WeatherSuggestionCard city={user.city} onPickPrompt={(p) => void onSendChat(p)} />
 
               <div className="tg-starter-grid">
                 {SHOWCASE_DISHES.slice(0, 4).map((d) => (
