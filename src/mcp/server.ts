@@ -21,7 +21,7 @@ export function createMcpExpressHandler(deps: DomainDeps) {
   );
 
   return async (req: Request, res: Response) => {
-    if (!req.auth) {
+    if (!req.auth || req.auth.authType !== 'bearer') {
       const err = new DomainError('UNAUTHENTICATED', 'Valid Bearer token required to access /mcp.', {
         nextStep: 'Create a token in your profile or POST /api/tokens and pass Authorization: Bearer <token>.'
       });

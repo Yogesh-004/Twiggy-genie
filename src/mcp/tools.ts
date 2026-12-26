@@ -377,7 +377,7 @@ export function createTwiggyMcpServer(deps: DomainDeps, authenticatedUser: Publi
     },
     async () => {
       try {
-        const cart = await deps.cart.getCartView(authenticatedUser);
+        const cart = await deps.cart.getCartView(authenticatedUser, deps.enforceHours);
         return mcpOk({ ok: true, cart });
       } catch (err) {
         return mcpErr(err);

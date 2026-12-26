@@ -1,4 +1,4 @@
-import { and, eq, asc } from 'drizzle-orm';
+import { and, eq, asc, inArray } from 'drizzle-orm';
 import type { AppDb } from '../db/index.js';
 import {
   carts,
@@ -94,7 +94,7 @@ export class CartService {
     return computeCityCentroid(cityRests);
   }
 
-  async getCartView(user: PublicUser): Promise<CartView> {
+  async getCartView(user: PublicUser, enforceHours = false): Promise<CartView> {
     const [cart] = await this.db.select().from(carts).where(eq(carts.userId, user.id)).limit(1);
     if (!cart || !cart.restaurantId) {
       return {
@@ -148,7 +148,7 @@ export class CartService {
       };
     }
 
-    const openCheck = isRestaurantOpenNow(rest, this.clock, false);
+    const openCheck = isRestaurantOpenNow(rest, this.clock, enforceHours);
     const items = rows.map(({ cartItem, dish }) => ({
       dish_id: dish.id,
       name: stripControlDirectives(dish.name),
@@ -351,15 +351,26 @@ export class CartService {
         );
       }
 
-      // Check ETA constraint if set
+      // Check ETA constraint against the resulting cart's MAXIMUM prep time (not just the new dish).
       if (nextConstraints.maxEtaMinutes !== undefined) {
+        let maxPrep = dish.prepMinutes;
+        if (projectedItems.length > 0) {
+          const otherIds = projectedItems.map((i) => i.dishId);
+          const otherDishes = await tx
+            .select({ prepMinutes: dishes.prepMinutes })
+            .from(dishes)
+            .where(inArray(dishes.id, otherIds));
+          for (const od of otherDishes) {
+            if (od.prepMinutes > maxPrep) maxPrep = od.prepMinutes;
+          }
+        }
         const eta = preResolvedDest
           ? computeEtaMinutes({
-              prepMinutes: dish.prepMinutes,
+              prepMinutes: maxPrep,
               restaurant: { lat: rest.lat, lng: rest.lng },
               destination: preResolvedDest
             }).etaMinutes
-          : dish.prepMinutes + 10;
+          : maxPrep + 10;
         if (eta > nextConstraints.maxEtaMinutes) {
           throw new DomainError(
             'ETA_EXCEEDED',
@@ -403,10 +414,10 @@ export class CartService {
         .where(eq(carts.id, cart.id));
     });
 
-    return this.getCartView(user);
+    return this.getCartView(user, input.enforceHours ?? false);
   }
 
-  async clearCart(user: PublicUser): Promise<CartView> {
+  async clearCart(user: PublicUser, enforceHours = false): Promise<CartView> {
     const [cart] = await this.db.select().from(carts).where(eq(carts.userId, user.id)).limit(1);
     if (cart) {
       await this.db.delete(cartItems).where(eq(cartItems.cartId, cart.id));
@@ -419,7 +430,7 @@ export class CartService {
         })
         .where(eq(carts.id, cart.id));
     }
-    return this.getCartView(user);
+    return this.getCartView(user, enforceHours);
   }
 
   async snapshotItems(cartId: string): Promise<OrderItemSnapshot[]> {

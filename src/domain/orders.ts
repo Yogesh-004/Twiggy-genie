@@ -378,6 +378,67 @@ export class OrderService {
         .where(and(eq(orderPreviews.id, input.previewId), eq(orderPreviews.userId, user.id)))
         .limit(1);
       if (pre && !pre.consumedAt && pre.requiresSecondConfirm && !pre.firstConfirmedAt) {
+        // Validate expiry, restaurant open status, cart hash, and safety BEFORE recording first confirmation.
+        if (pre.expiresAt.getTime() <= now.getTime()) {
+          throw new DomainError('PREVIEW_EXPIRED', 'Order preview has expired.', {
+            nextStep: 'Call preview_order to generate a fresh preview.'
+          });
+        }
+        const [preRest] = await this.db
+          .select()
+          .from(restaurants)
+          .where(eq(restaurants.id, pre.restaurantId))
+          .limit(1);
+        if (!preRest) {
+          throw new DomainError('NOT_FOUND', 'Restaurant no longer exists.');
+        }
+        const preOpenCheck = isRestaurantOpenNow(preRest, this.clock, input.enforceHours ?? false);
+        if (!preOpenCheck.open) {
+          throw new DomainError('RESTAURANT_CLOSED', preOpenCheck.reason ?? 'Restaurant is closed.');
+        }
+        const [preCart] = await this.db.select().from(carts).where(eq(carts.userId, user.id)).limit(1);
+        if (!preCart || !preCart.restaurantId || preCart.restaurantId !== pre.restaurantId) {
+          throw new DomainError('CART_CHANGED', 'Your cart has changed since the preview was created.', {
+            nextStep: 'Generate a new preview_order before placing.'
+          });
+        }
+        const preLiveRows = await this.db
+          .select({ cartItem: cartItems, dish: dishes })
+          .from(cartItems)
+          .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
+          .where(eq(cartItems.cartId, preCart.id));
+        if (preLiveRows.length === 0) {
+          throw new DomainError('CART_CHANGED', 'Your cart is empty since the preview was created.');
+        }
+        const preConstraints = mergeConstraints(user, preCart.effectiveConstraints ?? {});
+        for (const { dish } of preLiveRows) {
+          const safety = checkDishSafety(dish, {
+            diet: preConstraints.diet,
+            allergens: preConstraints.allergens ?? []
+          });
+          if (!safety.safe) {
+            throw new DomainError(safety.code ?? 'ALLERGEN_VIOLATION', safety.reasons.join(' '));
+          }
+        }
+        const preLiveSubtotal = preLiveRows.reduce((s, r) => s + r.dish.pricePaise * r.cartItem.quantity, 0);
+        const preLiveTotals = calculateTotals(preLiveSubtotal);
+        const preLiveHash = computeCartHash({
+          userId: user.id,
+          restaurantId: preRest.id,
+          items: preLiveRows.map((r) => ({
+            dishId: r.dish.id,
+            quantity: r.cartItem.quantity,
+            unitPricePaise: r.dish.pricePaise
+          })),
+          address: pre.address,
+          totalPaise: preLiveTotals.totalPaise
+        });
+        if (preLiveHash !== pre.cartHash) {
+          throw new DomainError('CART_CHANGED', 'Cart items or totals changed after preview.', {
+            nextStep: 'Call preview_order again to refresh and re-confirm.'
+          });
+        }
+
         await this.recordFirstConfirmation(user.id, input.previewId);
         throw new DomainError(
           'HIGH_VALUE_CONFIRMATION_REQUIRED',
@@ -416,15 +477,25 @@ export class OrderService {
       }
 
       if (preview.consumedAt) {
-        // Idempotent replay by preview: return the original order instead of erroring,
-        // so a client retrying after an ambiguous network failure safely re-reads the
-        // result whether or not it sent an idempotency_key.
+        // Idempotent replay by preview: return the original order when the idempotency key matches
+        // (or none was supplied). Reject a conflicting idempotency key reusing the same preview.
         const [existing] = await tx
           .select()
           .from(orders)
           .where(and(eq(orders.previewId, preview.id), eq(orders.userId, user.id)))
           .limit(1);
-        if (existing) return toOrderDTO(existing);
+        if (existing) {
+          if (
+            input.idempotencyKey &&
+            existing.idempotencyKey &&
+            existing.idempotencyKey !== input.idempotencyKey
+          ) {
+            throw new DomainError('PREVIEW_ALREADY_USED', 'This order preview has already been used with a different idempotency key.', {
+              nextStep: 'Do not double-order. Use track_order to inspect your placed order.'
+            });
+          }
+          return toOrderDTO(existing);
+        }
         throw new DomainError('PREVIEW_ALREADY_USED', 'This order preview has already been used.', {
           nextStep: 'Do not double-order. Use track_order to inspect your placed order.'
         });
@@ -542,6 +613,22 @@ export class OrderService {
         .returning();
 
       if (consumed.length === 0) {
+        // On a true concurrent race, READ COMMITTED lets us see the winner's committed order row.
+        const [winner] = await tx
+          .select()
+          .from(orders)
+          .where(and(eq(orders.previewId, preview.id), eq(orders.userId, user.id)))
+          .limit(1);
+        if (winner) {
+          if (
+            input.idempotencyKey &&
+            winner.idempotencyKey &&
+            winner.idempotencyKey !== input.idempotencyKey
+          ) {
+            throw new DomainError('PREVIEW_ALREADY_USED', 'Order preview was already consumed with a different idempotency key.');
+          }
+          return toOrderDTO(winner);
+        }
         throw new DomainError('PREVIEW_ALREADY_USED', 'Order preview was already consumed.');
       }
 

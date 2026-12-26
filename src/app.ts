@@ -50,7 +50,7 @@ export function createApp(
     catalog: catalogService,
     cart: cartService,
     orders: orderService,
-    enforceHours: options?.enforceHours ?? false
+    enforceHours: options?.enforceHours ?? config.ENFORCE_OPEN_HOURS
   };
 
   const { attachAuth, requireAuth, requireCsrf } = createAuthMiddleware(authService);
@@ -234,6 +234,66 @@ export function createApp(
       res.json({ ok: true, ...result });
     } catch (err) {
       next(err);
+    }
+  });
+
+  // G1: Streaming chat endpoint over SSE (live tool-call trace + streamed reply chunks + final DB snapshot)
+  app.post('/api/chat/stream', requireAuth, requireCsrf, async (req, res) => {
+    const parsed = ChatBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      const err = new DomainError('VALIDATION_ERROR', 'Invalid chat message payload.');
+      res.status(err.httpStatus).json(err.toJSON());
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    let closed = false;
+    req.on('close', () => {
+      closed = true;
+    });
+
+    const writeEvent = (event: string, data: unknown) => {
+      if (closed || res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      const result = await runTurn(
+        dbHandle.db,
+        deps,
+        {
+          user: req.auth!.user,
+          message: parsed.data.message,
+          conversationId: parsed.data.conversation_id,
+          explicitConfirmAction: parsed.data.confirm_preview_id
+            ? {
+                previewId: parsed.data.confirm_preview_id,
+                highValueConfirm: parsed.data.high_value_confirm,
+                idempotencyKey: parsed.data.idempotency_key
+              }
+            : undefined,
+          onEvent: (evt) => {
+            if (evt.type === 'trace') writeEvent('trace', evt.trace);
+            else if (evt.type === 'delta') writeEvent('delta', { text: evt.text });
+          }
+        },
+        clock
+      );
+      writeEvent('done', { ok: true, ...result });
+    } catch (err) {
+      if (err instanceof DomainError) {
+        writeEvent('error', { code: err.code, message: err.message });
+      } else {
+        console.error('Unhandled streaming chat error:', err instanceof Error ? err.message : 'Unknown error');
+        writeEvent('error', { code: 'INTERNAL_ERROR', message: 'An unexpected server error occurred.' });
+      }
+    } finally {
+      if (!res.writableEnded) res.end();
     }
   });
 

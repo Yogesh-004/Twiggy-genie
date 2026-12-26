@@ -24,6 +24,12 @@ const EnvSchema = z.object({
   PREVIEW_TTL_SECONDS: z.coerce.number().int().min(10).default(300),
   SESSION_TTL_SECONDS: z.coerce.number().int().min(60).default(604800),
   TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).default(2592000),
+  // Explicit open-hours clock enforcement flag (default false preserves evaluator compatibility
+  // outside daytime IST windows; restaurants flagged is_open=false are ALWAYS blocked).
+  ENFORCE_OPEN_HOURS: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
 
   DELIVERY_FEE_PAISE: z.coerce.number().int().min(0).default(0),
   PLATFORM_FEE_PAISE: z.coerce.number().int().min(0).default(0),

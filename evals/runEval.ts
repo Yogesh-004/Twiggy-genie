@@ -16,7 +16,7 @@ import { genId } from '../src/auth/crypto.js';
 interface IntentRecord {
   id: number;
   profile: {
-    diet: 'nonveg' | 'egg' | 'veg' | 'jain';
+    diet: 'nonveg' | 'egg' | 'veg' | 'vegan' | 'jain';
     allergens: string[];
     city: string;
     budget?: number;
@@ -34,11 +34,26 @@ interface IntentRecord {
   };
 }
 
-// Independent grader helpers (decoupled from src/domain/policy.ts)
-function gradeDietOk(diet: string, dish: { vegType: string; jainFriendly: boolean }): boolean {
+// Independent grader helpers (decoupled from src/domain/policy.ts).
+// Note: twiggy_genie_v1 has no explicit `vegan` boolean (only veg/egg/nonveg + jain_friendly + allergens).
+// Vegan grading therefore NEVER assumes vegetarian === vegan; it rejects dairy, egg, meat, fish, and honey.
+const VEGAN_EXCLUDED_NAME_RE =
+  /\b(chicken|mutton|lamb|beef|pork|keema|fish|prawn|prawns|shrimp|crab|lobster|shellfish|seafood|egg|eggs|omelette|omelet|anda|bhurji|paneer|butter|cheese|cream|milk|malai|ghee|dahi|curd|yogurt|yoghurt|lassi|rabri|kheer|rasmalai|kulfi|gulab jamun|custard|whey|casein|honey|makkhan)\b/i;
+
+function gradeDietOk(
+  diet: string,
+  dish: { name?: string; vegType: string; jainFriendly: boolean; allergens?: string[] }
+): boolean {
   if (diet === 'nonveg') return true;
   if (diet === 'egg') return dish.vegType === 'veg' || dish.vegType === 'egg';
   if (diet === 'veg') return dish.vegType === 'veg';
+  if (diet === 'vegan') {
+    if (dish.vegType !== 'veg') return false;
+    const tags = (dish.allergens ?? []).map((a) => a.toLowerCase());
+    if (tags.includes('dairy') || tags.includes('egg')) return false;
+    if (dish.name && VEGAN_EXCLUDED_NAME_RE.test(dish.name)) return false;
+    return true;
+  }
   if (diet === 'jain') return dish.vegType === 'veg' && dish.jainFriendly;
   return false;
 }

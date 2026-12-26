@@ -41,9 +41,10 @@ flowchart LR
 ## 3. Domain Policy Design
 
 - **Dietary Policy (`src/domain/policy.ts`):**
-  - `nonveg`: allows all `veg_type`, filtered by allergens.
+  - `nonveg` (UI label: **All cuisines**): allows all `veg_type`, filtered by allergens.
   - `egg`: allows `veg` and `egg`; rejects `nonveg` and meat/fish dish names.
   - `veg`: requires `veg_type === 'veg'` and absence of meat/fish/egg keywords.
+  - `vegan`: requires `veg_type === 'veg'`, excludes meat/fish/egg/dairy/honey keywords, and monotonically adds `dairy` + `egg` allergens (including when merged with `jain`).
   - `jain`: requires `veg_type === 'veg'`, `jain_friendly === true`, and absence of meat/fish/egg/root-veg keywords.
 - **Allergen Policy (`src/domain/allergens.ts`):**
   - Canonical tags: `gluten`, `dairy`, `egg`, `peanut`, `tree_nut`, `soy`, `shellfish`.
@@ -78,7 +79,7 @@ Core PostgreSQL tables:
 
 Uses `@modelcontextprotocol/server` v2 (`createMcpHandler`) mounted at `/mcp` serving Streamable HTTP (2026-07-28 modern + stateless 2025 fallback). Requires `Authorization: Bearer <token>` on every request. Exposes the exact 8 tools with Zod schemas, `outputSchema`, `structuredContent` + matching JSON text, and read-only/destructive annotations.
 
-External evaluators mint isolated user tokens directly via `POST /api/eval/token` (`{ diet, allergens, city, budget? }` → `{ token }`), with city coordinates derived from the dataset centroid. Live order status updates are pushed via Server-Sent Events on `GET /api/orders/:id/stream` (strictly user-isolated).
+External evaluators mint isolated user tokens directly via `POST /api/eval/token` (`{ diet, allergens, city, budget? }` → `{ token }`), with city coordinates derived from the dataset centroid. Chat turns stream live tool traces and reply chunks via SSE on `POST /api/chat/stream` (keeping `POST /api/chat` for JSON callers). Live order status updates are pushed directly into the Genie Chat confirmation card via Server-Sent Events on `GET /api/orders/:id/stream` (strictly user-isolated). The landing hero headline dynamically classifies the current IST (`Asia/Kolkata`) meal period via the shared `src/clock.ts` utility.
 
 ## 7. Agent & Confirmation Lifecycle (`src/agent/`)
 
@@ -120,6 +121,9 @@ Compound edits like `"yes, but make it two"` are classified as `edit_or_other` a
 - `tests/mcp.test.ts`: independent `@modelcontextprotocol/client` over live HTTP `/mcp` testing 401/revocation, exact 8-tool discovery, annotations, structuredContent parity, user isolation, and full order lifecycle.
 - `tests/security.test.ts`: independent 24-scenario adversarial suite with decoupled graders.
 - `tests/release-audit.test.ts`: ₹1,999/₹2,000/₹2,001 monetary threshold boundaries, low-qty high-value vs high-qty cheap, cart-edit preview invalidation, Pune/Bengaluru/Delhi Biryani gaps, egg-allergic brownie refusal, all 8 injected records, and MCP negative checks.
+- `tests/csrf-vegan.test.ts`: CSRF enforcement/recovery, `clearCookie` attributes, `vegan` dairy/egg exclusion, monotonic `vegan`+`jain` merge, `All cuisines` + allergen independence, and distinct dataset dish variants.
+- `tests/time-of-day.test.ts`: IST (`Asia/Kolkata`) meal-period boundaries (`05:00`, `11:00`, `15:00`, `18:00`, `22:00`, midnight rollover) and exact boundary scheduling math.
+- `tests/streaming-swap.test.ts`: `POST /api/chat/stream` SSE events + CSRF guard, deterministic `"swap the paneer for something less spicy"` re-preview flow, and user-isolated `GET /api/orders/:id/stream` SSE delivery.
 - `evals/runEval.ts`: 40-intent DB-state evaluation harness supporting `--runs=3` Pass³ reporting.
 
 ## 10. Trade-offs & Known Limitations

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   formatDietLabel,
+  getOrderStreamUrl,
   type CartView,
   type OrderDTO,
   type OrderPreviewDTO,
@@ -29,15 +30,116 @@ import {
 } from '../api';
 import { getDishVisual, SHOWCASE_DISHES } from '../utils/foodImages';
 
+const ORDER_STEPS = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'] as const;
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   toolTraces: ToolTrace[];
   mode?: string;
+  streaming?: boolean;
   pendingPreview?: OrderPreviewDTO | null;
   needsSecondConfirm?: boolean;
   placedOrder?: OrderDTO | null;
+}
+
+function LiveOrderStatusCard({
+  initialOrder,
+  onOrderUpdated,
+  onGoToOrders
+}: {
+  initialOrder: OrderDTO;
+  onOrderUpdated?: (order: OrderDTO) => void;
+  onGoToOrders: () => void;
+}) {
+  const [order, setOrder] = useState<OrderDTO>(initialOrder);
+  const [streamLive, setStreamLive] = useState(false);
+  const onOrderUpdatedRef = useRef(onOrderUpdated);
+
+  useEffect(() => {
+    onOrderUpdatedRef.current = onOrderUpdated;
+  }, [onOrderUpdated]);
+
+  const isTerminal = order.status === 'DELIVERED' || order.status === 'CANCELLED';
+
+  useEffect(() => {
+    setOrder(initialOrder);
+  }, [initialOrder.order_id, initialOrder.status]);
+
+  useEffect(() => {
+    if (isTerminal || typeof EventSource === 'undefined') {
+      setStreamLive(false);
+      return;
+    }
+
+    const es = new EventSource(getOrderStreamUrl(initialOrder.order_id), { withCredentials: true });
+    es.onopen = () => setStreamLive(true);
+    es.addEventListener('status', (evt) => {
+      try {
+        const updated = JSON.parse((evt as MessageEvent<string>).data) as OrderDTO;
+        setOrder(updated);
+        onOrderUpdatedRef.current?.(updated);
+        if (updated.status === 'DELIVERED' || updated.status === 'CANCELLED') {
+          setStreamLive(false);
+          es.close();
+        }
+      } catch {
+        // Ignore malformed SSE event
+      }
+    });
+    es.onerror = () => {
+      setStreamLive(false);
+    };
+
+    return () => {
+      setStreamLive(false);
+      es.close();
+    };
+  }, [initialOrder.order_id, isTerminal]);
+
+  const currentIdx = ORDER_STEPS.indexOf(order.status as (typeof ORDER_STEPS)[number]);
+  const isCancelled = order.status === 'CANCELLED';
+
+  return (
+    <div className="tg-placed-card">
+      <div className="tg-placed-head">
+        <div>
+          <span className="tg-kicker green">
+            {isCancelled ? 'Order Cancelled' : 'Order Confirmed'}
+          </span>
+          <h4 className="tg-mono">{order.order_id}</h4>
+        </div>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          {streamLive && (
+            <span className="tg-live-pill" aria-label="Live updates connected">
+              <span className="tg-live-dot" /> LIVE
+            </span>
+          )}
+          <span className={`tg-pill ${isCancelled ? 'tg-pill-red' : 'tg-pill-green'}`}>
+            {order.status.replace(/_/g, ' ')}
+          </span>
+        </div>
+      </div>
+      <div className="tg-placed-meta">
+        {order.restaurant_name} · ₹{order.total_inr} · ETA {order.eta_minutes} min
+      </div>
+      {!isCancelled && (
+        <div className="tg-live-steps" aria-label="Live order progress">
+          {ORDER_STEPS.map((step, idx) => (
+            <div
+              key={step}
+              className={`tg-live-step ${idx < currentIdx ? 'done' : idx === currentIdx ? 'active' : ''}`}
+              title={step.replace(/_/g, ' ')}
+            />
+          ))}
+        </div>
+      )}
+      <button type="button" className="tg-btn tg-btn-secondary tg-btn-sm" onClick={onGoToOrders}>
+        Track live order status
+      </button>
+    </div>
+  );
 }
 
 function renderInlineMarkdown(text: string): React.ReactNode[] {
@@ -57,8 +159,8 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
   });
 }
 
-function ToolTraceRow({ traces }: { traces: ToolTrace[] }) {
-  const [open, setOpen] = useState(false);
+function ToolTraceRow({ traces, autoOpen = false }: { traces: ToolTrace[]; autoOpen?: boolean }) {
+  const [open, setOpen] = useState(autoOpen);
   if (traces.length === 0) return null;
 
   return (
@@ -71,7 +173,7 @@ function ToolTraceRow({ traces }: { traces: ToolTrace[] }) {
         {open ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
       </button>
       <AnimatePresence>
-        {open && (
+        {(open || autoOpen) && (
           <motion.div
             className="tg-trace-list"
             initial={{ opacity: 0, height: 0 }}
@@ -108,6 +210,7 @@ export function ChatView({
   onUpdateCartQty,
   onClearCart,
   onRequestPreview,
+  onOrderUpdated,
   onGoToOrders
 }: {
   user: UserProfile;
@@ -127,6 +230,7 @@ export function ChatView({
   onUpdateCartQty: (dishId: string, qty: number) => Promise<void>;
   onClearCart: () => Promise<void>;
   onRequestPreview: () => Promise<void>;
+  onOrderUpdated?: (order: OrderDTO) => void;
   onGoToOrders: () => void;
 }) {
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -321,9 +425,14 @@ export function ChatView({
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
               >
-                <div className="tg-msg-bubble">{renderInlineMarkdown(m.content)}</div>
+                <div className="tg-msg-bubble">
+                  {m.content ? renderInlineMarkdown(m.content) : null}
+                  {m.streaming && <span className="tg-stream-cursor" aria-hidden="true" />}
+                </div>
 
-                {m.toolTraces.length > 0 && <ToolTraceRow traces={m.toolTraces} />}
+                {m.toolTraces.length > 0 && (
+                  <ToolTraceRow traces={m.toolTraces} autoOpen={Boolean(m.streaming)} />
+                )}
 
                 {m.pendingPreview && (
                   <div className={`tg-preview-card ${m.pendingPreview.requires_second_confirm ? 'high-value' : ''}`}>
@@ -398,27 +507,17 @@ export function ChatView({
                 )}
 
                 {m.placedOrder && (
-                  <div className="tg-placed-card">
-                    <div className="tg-placed-head">
-                      <div>
-                        <span className="tg-kicker green">Order Confirmed</span>
-                        <h4 className="tg-mono">{m.placedOrder.order_id}</h4>
-                      </div>
-                      <span className="tg-pill tg-pill-green">{m.placedOrder.status}</span>
-                    </div>
-                    <div className="tg-placed-meta">
-                      {m.placedOrder.restaurant_name} · ₹{m.placedOrder.total_inr} · ETA {m.placedOrder.eta_minutes} min
-                    </div>
-                    <button type="button" className="tg-btn tg-btn-secondary tg-btn-sm" onClick={onGoToOrders}>
-                      Track live order status
-                    </button>
-                  </div>
+                  <LiveOrderStatusCard
+                    initialOrder={m.placedOrder}
+                    onOrderUpdated={onOrderUpdated}
+                    onGoToOrders={onGoToOrders}
+                  />
                 )}
               </motion.div>
             ))
           )}
 
-          {sending && (
+          {sending && !messages.some((m) => m.streaming) && (
             <div className="tg-msg-row assistant">
               <div className="tg-typing-bubble">
                 <span className="tg-typing-dot" />

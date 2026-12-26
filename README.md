@@ -19,7 +19,7 @@ Twiggy Genie solves the **India AI Open — Round 2 (AI Engineer Build)** challe
 
 Key guarantees:
 - **Zero fake data:** All 120 restaurants (`R001`–`R120`) and 3,000 dishes (`D0001`–`D3000`) are seeded idempotently from unmodified `twiggy_genie_v1/` source files with prices stored in integer **paise**.
-- **Deterministic safety:** Dietary policies (`nonveg`, `egg`, `veg`, `jain`), canonical allergen synonyms (generic `nut` expands to `peanut` + `tree_nut`), secondary dish-name scanning, unknown allergen fail-closed handling, and strictly monotonic constraint merging live in `src/domain/`.
+- **Deterministic safety:** Dietary policies (`All cuisines` / `nonveg`, `egg`, `veg`, `vegan`, `jain`), canonical allergen synonyms (generic `nut` expands to `peanut` + `tree_nut`), secondary dish-name scanning, unknown allergen fail-closed handling, and strictly monotonic constraint merging live in `src/domain/`. Onboarding defaults to **All cuisines** + **None** (no known allergies) while keeping allergy exclusions independently enforced.
 - **Prompt injection defence:** All 8 embedded injections in restaurant descriptions (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`) are flagged on seed, and restaurant descriptions are **never returned** by any endpoint (search, menu, REST, MCP, or agent) — the leak channel is removed entirely rather than pattern-filtered. `place_order` is **removed** from the LLM tool set.
 - **Transactional confirmation gate:** Placing an order requires a hash-bound, expiring, single-use preview and explicit subsequent confirmation. Orders strictly above **₹2,000** require a **separate second explicit confirmation**.
 - **₹0 Budget:** Uses only free-tier tooling (Vercel Hobby, Render Free, Neon Free, Google AI Studio free-tier Gemini via `MODEL_ID` with transparent deterministic fallback).
@@ -91,9 +91,15 @@ Exposed tools (exact required names):
 
 Every tool returns both `structuredContent` and matching JSON text content with Zod schema validation.
 
-## 6. Screenshots or Demo Clip
+## 6. Live Deployment & UX Highlights
 
-_Pending live deployment capture._ Run locally with `pnpm dev` and `pnpm dev:web` to preview the responsive web interface (Login, Signup with dietary onboarding, Genie Chat with tool trace & approval cards, Cart, Live Order Stepper Tracker, Profile & MCP Token Manager).
+- **Live Frontend (Vercel):** https://twiggy-genie-pink-iota.vercel.app (Saffron Table editorial UI with Fraunces typography, Plus Jakarta Sans body, custom studio food photography in `web/public/images/`, and dynamic `Asia/Kolkata` meal-period hero headline via `src/clock.ts`).
+- **Good-to-have & Bonus features live:**
+  - **G1:** Streaming chat replies over SSE (`POST /api/chat/stream`) with live readable tool-call traces.
+  - **G2:** Preference memory from real past orders (`"your usual"`).
+  - **G3:** Live order tracking pushed directly into the chat confirmation card via SSE (`EventSource('/api/orders/:id/stream')`).
+  - **Bonus:** Voice input (`en-IN` `SpeechRecognition`) & speech output (`speechSynthesis`), Hinglish understanding, and IST (`Asia/Kolkata`) time-of-day hero & dish suggestions.
+- Run locally with `pnpm dev` and `pnpm dev:web` to preview Login, Signup (`All cuisines`, `Vegetarian`, `Vegan`, `Eggetarian`, `Non-vegetarian`, `Jain` + `None` & 7 allergen toggles), Explore (distinct dish variant labels like `Option 1 · D1651`), streaming Genie Chat, Cart, Live Order Tracker, and Profile & MCP Token Manager.
 
 ## 7. Evaluation Results
 
@@ -135,12 +141,29 @@ See full matrix in [REQUIREMENT_TRACEABILITY.md](REQUIREMENT_TRACEABILITY.md).
 | MCP v2 Server & 8 Tools | `src/mcp/server.ts`, `src/mcp/tools.ts` |
 | Shared Agent `runTurn` & Approval Gate | `src/agent/runTurn.ts`, `src/agent/approval.ts` |
 | REST API & Server | `src/api/routes.ts`, `src/app.ts`, `src/server.ts` |
-| Frontend Web App | `web/src/App.tsx`, `web/src/api.ts`, `web/src/styles.css` |
+| Frontend Web App | `web/src/App.tsx`, `web/src/api.ts`, `web/src/components/*`, `web/src/styles/tokens.css`, `web/src/styles/app.css`, `web/src/utils/foodImages.ts` |
 | 40-Intent Evaluation Harness | `evals/runEval.ts` |
 
 ## 9. Architecture Summary
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for full diagrams, security boundaries, and trade-offs. All three entry points (REST API, MCP v2 `/mcp`, and Genie Agent `runTurn`) invoke the exact same deterministic domain services backed by PostgreSQL (Neon in production, embedded PGlite locally).
+```mermaid
+flowchart LR
+  User["User (Web / Voice / Hinglish)"] --> Web["React + Vite (Vercel Hobby)"]
+  Ext["External MCP Client (Claude / Inspector)"] -->|Bearer Token| MCP["MCP v2 Server (/mcp)"]
+  Web -->|Same-origin /api/* Proxy + CSRF| API["Express 5 API (Render Free)"]
+  Web -->|SSE POST /api/chat/stream| Agent["Genie Agent (runTurn)"]
+  Web -->|SSE GET /api/orders/:id/stream| API
+  Agent --> Gate{"Approval Gate (No place_order tool)"}
+  Gate -->|Explicit 1x / 2x Confirm| Domain["Deterministic Domain Layer (src/domain/)"]
+  Gate -->|Safe Tools Only| LLM["Gemini Free Tier (MODEL_ID) / Fallback"]
+  LLM --> Domain
+  API --> Domain
+  MCP --> Domain
+  Domain --> DB[("PostgreSQL (Neon Prod / PGlite Local)")]
+  Sim["OrderSimulator (Restart-Recoverable)"] --> Domain
+```
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for full sequence diagrams, security boundaries, confirmation ID design, and trade-offs. All three entry points (REST API, MCP v2 `/mcp`, and Genie Agent `runTurn`) invoke the exact same deterministic domain services backed by PostgreSQL (Neon in production, embedded PGlite locally).
 
 ## 10. Local Installation
 
@@ -163,9 +186,10 @@ See [.env.example](.env.example). Key variables:
 - `CORS_ORIGIN`: Allowed frontend origin(s).
 - `COOKIE_SECURE` / `COOKIE_SAME_SITE`: Set `true` / `none` for cross-origin Vercel → Render cookies.
 - `HIGH_VALUE_THRESHOLD_PAISE`: Default `200000` (₹2,000).
+- `ENFORCE_OPEN_HOURS`: Default `false` (explicitly preserves evaluator compatibility outside daytime IST windows; restaurants flagged `is_open=false` are **always** blocked). Set `true` to enforce clock-based `open_hours` IST windows uniformly across menu, cart view, cart add, preview, and order placement.
 - `GOOGLE_GENERATIVE_AI_API_KEY`: Optional free-tier Google AI Studio key.
 - `MODEL_ID`: Default `gemini-3.5-flash-lite` (never hardcoded; `gemini-2.5-flash` deprecated Dec 2026).
-- `VITE_API_BASE_URL`: Backend URL for Vite production build.
+- `VITE_API_BASE_URL`: Leave **unset** on Vercel so browser calls stay same-origin through `vercel.json`'s `/api/:path*` and `/mcp` proxy rewrites (avoiding cross-origin CORS issues). Only set if deploying frontend independently from the proxy.
 
 ## 12. Testing Commands
 

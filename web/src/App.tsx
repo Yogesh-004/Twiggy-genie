@@ -17,11 +17,11 @@ import {
   refreshCsrfToken,
   setCsrfToken,
   setSessionExpiredHandler,
+  streamChat,
   SERVER_WAKING_MESSAGE,
   type ApiTokenInfo,
   type CartView,
   type OrderDTO,
-  type OrderPreviewDTO,
   type ToolTrace,
   type UserProfile
 } from './api';
@@ -106,6 +106,14 @@ export function App() {
     } catch {
       // Silent background load
     }
+  }, []);
+
+  const handleOrderUpdated = useCallback((updated: OrderDTO) => {
+    setOrders((prev) =>
+      prev.some((o) => o.order_id === updated.order_id)
+        ? prev.map((o) => (o.order_id === updated.order_id ? updated : o))
+        : [updated, ...prev]
+    );
   }, []);
 
   useEffect(() => {
@@ -226,47 +234,74 @@ export function App() {
       content: trimmed,
       toolTraces: []
     };
+    const streamMsgId = `stream_${Date.now()}`;
     setMessages((prev) => [...prev, tempUserMsg]);
     if (!confirmOpts) setInput('');
 
+    let streamAttached = false;
+    const ensureStreamBubble = () => {
+      if (streamAttached) return;
+      streamAttached = true;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: streamMsgId,
+          role: 'assistant',
+          content: '',
+          toolTraces: [],
+          streaming: true
+        }
+      ]);
+    };
+
     try {
       const idempotencyKey = confirmOpts ? getConfirmKey(confirmOpts.previewId) : undefined;
-      const res = await apiFetch<{
-        conversation_id: string;
-        message_id: string;
-        reply: string;
-        mode: string;
-        tool_traces: ToolTrace[];
-        cart: CartView;
-        pending_preview: OrderPreviewDTO | null;
-        placed_order: OrderDTO | null;
-        needs_second_confirmation: boolean;
-      }>('/api/chat', {
-        method: 'POST',
-        body: JSON.stringify({
+      const res = await streamChat(
+        {
           message: trimmed,
           conversation_id: conversationId,
           confirm_preview_id: confirmOpts?.previewId,
           high_value_confirm: confirmOpts?.highValueConfirm,
           idempotency_key: idempotencyKey
-        })
-      });
+        },
+        {
+          onTrace: (trace: ToolTrace) => {
+            ensureStreamBubble();
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === streamMsgId ? { ...m, toolTraces: [...m.toolTraces, trace] } : m
+              )
+            );
+          },
+          onDelta: (chunk: string) => {
+            ensureStreamBubble();
+            setMessages((prev) =>
+              prev.map((m) => (m.id === streamMsgId ? { ...m, content: m.content + chunk } : m))
+            );
+          }
+        }
+      );
 
       setConversationId(res.conversation_id);
       setCart(res.cart);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: res.message_id,
-          role: 'assistant',
-          content: res.reply,
-          toolTraces: res.tool_traces ?? [],
-          mode: res.mode,
-          pendingPreview: res.pending_preview,
-          needsSecondConfirm: res.needs_second_confirmation,
-          placedOrder: res.placed_order
-        }
-      ]);
+
+      const finalMsg: ChatMessage = {
+        id: res.message_id,
+        role: 'assistant',
+        content: res.reply,
+        toolTraces: res.tool_traces ?? [],
+        mode: res.mode,
+        streaming: false,
+        pendingPreview: res.pending_preview,
+        needsSecondConfirm: res.needs_second_confirmation,
+        placedOrder: res.placed_order
+      };
+
+      setMessages((prev) =>
+        streamAttached
+          ? prev.map((m) => (m.id === streamMsgId ? finalMsg : m))
+          : [...prev, finalMsg]
+      );
 
       if (res.placed_order) {
         if (confirmOpts) confirmKeysRef.current.delete(confirmOpts.previewId);
@@ -274,6 +309,9 @@ export function App() {
         notify('success', `Order ${res.placed_order.order_id} placed!`);
       }
     } catch (err) {
+      if (streamAttached) {
+        setMessages((prev) => prev.filter((m) => m.id !== streamMsgId));
+      }
       if (confirmOpts && err instanceof Error && err.message === SERVER_WAKING_MESSAGE) {
         void loadOrders();
         setChatError(
@@ -564,6 +602,7 @@ export function App() {
                     onUpdateCartQty={updateCartQty}
                     onClearCart={clearCart}
                     onRequestPreview={() => sendChat('preview my order')}
+                    onOrderUpdated={handleOrderUpdated}
                     onGoToOrders={() => {
                       setView('orders');
                       void loadOrders();

@@ -268,3 +268,153 @@ export function getMcpEndpointUrl(): string {
   if (API_BASE) return `${API_BASE}/mcp`;
   return `${window.location.origin}/mcp`;
 }
+
+export function getOrderStreamUrl(orderId: string): string {
+  return `${API_BASE}/api/orders/${encodeURIComponent(orderId)}/stream`;
+}
+
+export interface ChatStreamPayload {
+  conversation_id: string;
+  message_id: string;
+  reply: string;
+  mode: string;
+  tool_traces: ToolTrace[];
+  cart: CartView;
+  pending_preview: OrderPreviewDTO | null;
+  placed_order: OrderDTO | null;
+  needs_second_confirmation: boolean;
+}
+
+/**
+ * Streams a Genie Chat turn from POST /api/chat/stream via Server-Sent Events.
+ * Emits `trace` events as tools execute, `delta` chunks as text arrives, and `done`
+ * with the persisted DB-verified snapshot. Preserves single-flight CSRF recovery.
+ */
+export async function streamChat(
+  body: Record<string, unknown>,
+  handlers: {
+    onTrace?: (trace: ToolTrace) => void;
+    onDelta?: (text: string) => void;
+  },
+  _csrfRetried = false
+): Promise<ChatStreamPayload> {
+  if (!csrfToken) {
+    await refreshCsrfToken();
+  }
+
+  const headers = new Headers({
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream'
+  });
+  if (csrfToken) {
+    headers.set('X-CSRF-Token', csrfToken);
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/api/chat/stream`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify(body)
+    });
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error(SERVER_WAKING_MESSAGE);
+    }
+    throw err;
+  }
+
+  if (res.status === 502 || res.status === 503 || res.status === 504) {
+    throw new Error(SERVER_WAKING_MESSAGE);
+  }
+
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    const errObj = data.error as { message?: string; code?: string } | undefined;
+    const msg = errObj?.message || `Request failed (${res.status})`;
+
+    if (
+      !_csrfRetried &&
+      res.status === 403 &&
+      errObj?.code === 'FORBIDDEN' &&
+      /csrf/i.test(msg)
+    ) {
+      const fresh = await refreshCsrfToken();
+      if (fresh) {
+        return streamChat(body, handlers, true);
+      }
+      sessionExpiredHandler?.();
+      throw new ApiError('Your session has expired. Please sign in again.', 401, 'UNAUTHENTICATED');
+    }
+
+    if (res.status === 401) {
+      csrfToken = null;
+      sessionExpiredHandler?.();
+      throw new ApiError('Your session has expired. Please sign in again.', 401, 'UNAUTHENTICATED');
+    }
+
+    throw new ApiError(msg, res.status, errObj?.code);
+  }
+
+  const contentType = res.headers.get('content-type') ?? '';
+  if (!res.body || !contentType.includes('text/event-stream')) {
+    return (await res.json()) as ChatStreamPayload;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let donePayload: ChatStreamPayload | null = null;
+
+  const processBlock = (block: string) => {
+    let eventName = 'message';
+    const dataLines: string[] = [];
+    for (const rawLine of block.split(/\r?\n/)) {
+      if (rawLine.startsWith('event:')) {
+        eventName = rawLine.slice(6).trim();
+      } else if (rawLine.startsWith('data:')) {
+        dataLines.push(rawLine.slice(5).trim());
+      }
+    }
+    if (dataLines.length === 0) return;
+    const rawData = dataLines.join('\n');
+    const parsed = JSON.parse(rawData) as Record<string, unknown>;
+
+    if (eventName === 'trace') {
+      handlers.onTrace?.(parsed as unknown as ToolTrace);
+    } else if (eventName === 'delta') {
+      if (typeof parsed.text === 'string') handlers.onDelta?.(parsed.text);
+    } else if (eventName === 'done') {
+      donePayload = parsed as unknown as ChatStreamPayload;
+    } else if (eventName === 'error') {
+      throw new ApiError(
+        typeof parsed.message === 'string' ? parsed.message : 'Streaming chat failed.',
+        500,
+        typeof parsed.code === 'string' ? parsed.code : 'STREAM_ERROR'
+      );
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let sepIdx = buffer.indexOf('\n\n');
+    while (sepIdx !== -1) {
+      const block = buffer.slice(0, sepIdx).trim();
+      buffer = buffer.slice(sepIdx + 2);
+      if (block) processBlock(block);
+      sepIdx = buffer.indexOf('\n\n');
+    }
+  }
+
+  if (buffer.trim()) {
+    processBlock(buffer.trim());
+  }
+
+  if (!donePayload) {
+    throw new Error('Chat stream ended before completion. Please try again.');
+  }
+  return donePayload;
+}

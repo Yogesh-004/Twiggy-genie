@@ -17,6 +17,10 @@ import { calculateTotals } from '../domain/cart.js';
 import { checkDishSafety, normalizeDiet, strictestDiet } from '../domain/policy.js';
 import { DomainError } from '../domain/errors.js';
 
+export type RunTurnStreamEvent =
+  | { type: 'trace'; trace: ToolTrace }
+  | { type: 'delta'; text: string };
+
 export interface RunTurnInput {
   user: PublicUser;
   message: string;
@@ -27,6 +31,7 @@ export interface RunTurnInput {
     idempotencyKey?: string;
   };
   forceDeterministic?: boolean;
+  onEvent?: (event: RunTurnStreamEvent) => void;
 }
 
 export interface RunTurnResult {
@@ -258,7 +263,8 @@ function buildSystemPrompt(user: PublicUser): string {
     '4. When a user request is ambiguous (e.g. "something nice" or "make it two" with an empty cart), ask ONE concise clarifying question.',
     '5. You do NOT have a place_order tool. After adding items to cart, call preview_order and ask the user to explicitly confirm the preview (and confirm a second time if total exceeds ₹2,000).',
     '6. Keep replies concise, helpful, and transparent in the user language (English or Hinglish).',
-    '7. If the exact requested dish or quantity is unavailable in the user city, say so plainly, offer the closest available alternative, and note that orders above ₹2,000 always need a second confirmation.'
+    '7. If the exact requested dish or quantity is unavailable in the user city, say so plainly, offer the closest available alternative, and note that orders above ₹2,000 always need a second confirmation.',
+    '8. When swapping, removing, or confirming cart edits, copy the exact dish name, quantity, unit price, and updated total returned by view_cart / add_to_cart / preview_order — never guess dish names and never claim a swap succeeded if any tool returned an error.'
   ].join('\n');
 }
 
@@ -309,16 +315,20 @@ export async function runTurn(
     const t0 = Date.now();
     try {
       const result = await fn();
-      toolTraces.push({ tool: name, args, ok: true, durationMs: Date.now() - t0 });
+      const trace: ToolTrace = { tool: name, args, ok: true, durationMs: Date.now() - t0 };
+      toolTraces.push(trace);
+      input.onEvent?.({ type: 'trace', trace });
       return result;
     } catch (err) {
-      toolTraces.push({
+      const trace: ToolTrace = {
         tool: name,
         args,
         ok: false,
         durationMs: Date.now() - t0,
         summary: err instanceof Error ? err.message : 'Error'
-      });
+      };
+      toolTraces.push(trace);
+      input.onEvent?.({ type: 'trace', trace });
       throw err;
     }
   };
@@ -370,7 +380,7 @@ export async function runTurn(
     apiError?: string;
   }): Promise<RunTurnResult> => {
     const msgId = genId('msg');
-    const cart = await deps.cart.getCartView(user);
+    const cart = await deps.cart.getCartView(user, deps.enforceHours);
     const now = clock.now();
 
     await db.insert(messages).values({
@@ -394,6 +404,15 @@ export async function runTurn(
       .update(conversations)
       .set({ updatedAt: now })
       .where(eq(conversations.id, conversationId!));
+
+    // Stream reply text in readable word/whitespace chunks when a stream consumer is attached.
+    if (input.onEvent && params.reply) {
+      const chunks = params.reply.match(/\S+\s*/g) ?? [params.reply];
+      const batchSize = chunks.length > 40 ? 4 : 2;
+      for (let i = 0; i < chunks.length; i += batchSize) {
+        input.onEvent({ type: 'delta', text: chunks.slice(i, i + batchSize).join('') });
+      }
+    }
 
     return {
       conversation_id: conversationId!,
@@ -621,7 +640,7 @@ export async function runTurn(
         view_cart: tool({
           description: 'View current authenticated user cart.',
           inputSchema: z.object({}),
-          execute: async () => traceCall('view_cart', {}, () => deps.cart.getCartView(user))
+          execute: async () => traceCall('view_cart', {}, () => deps.cart.getCartView(user, deps.enforceHours))
         }),
         preview_order: tool({
           description: 'Generate an expiring order preview for confirmation. Does NOT place the order.',
@@ -728,7 +747,7 @@ async function runDeterministicTurn(
   activePreview: Awaited<ReturnType<DomainDeps['orders']['getLatestActivePreview']>>
 ) {
   const intent = parseNaturalIntent(message);
-  const currentCart = await traceCall('view_cart', {}, () => deps.cart.getCartView(user));
+  const currentCart = await traceCall('view_cart', {}, () => deps.cart.getCartView(user, deps.enforceHours));
 
   // Tracking
   if (intent.isTrackRequest) {
@@ -824,6 +843,116 @@ async function runDeterministicTurn(
       reply: `${greeting} I'd love to help! What cuisine or dish are you in the mood for in **${user.city}** — ${idea} — and do you have a budget in mind?`,
       needsClarification: true
     };
+  }
+
+  // "swap X for Y" / "replace X with something less spicy" handling (deterministic multi-turn edit)
+  const swapMatch =
+    /\b(?:swap|replace|change|switch)\s+(?:the\s+|my\s+)?(.+?)\s+(?:for|with|to)\s+(?:something\s+|a\s+|an\s+)?(.+?)[.!?]*$/i.exec(
+      message.trim()
+    );
+  if (swapMatch) {
+    if (currentCart.items.length === 0 || !currentCart.restaurant) {
+      return {
+        reply: 'Your cart is empty right now — tell me which dish you would like to order first.',
+        needsClarification: true
+      };
+    }
+
+    const oldHint = swapMatch[1]!.trim().toLowerCase();
+    const newPref = swapMatch[2]!.trim().toLowerCase();
+    const targetItem =
+      (oldHint !== 'it' && oldHint !== 'that' && oldHint !== 'this'
+        ? currentCart.items.find((it) => it.name.toLowerCase().includes(oldHint))
+        : undefined) ?? currentCart.items[0]!;
+
+    const menuRes = await traceCall('get_menu', { restaurant_id: currentCart.restaurant.id }, () =>
+      deps.catalog.getMenu(user, currentCart.restaurant!.id, { enforceHours: deps.enforceHours })
+    );
+    const oldDish = menuRes.dishes.find((d) => d.id === targetItem.dish_id);
+    const oldSpice = oldDish?.spice_level ?? 3;
+
+    const wantsLessSpicy = /\b(less spicy|milder|mild|not spicy|kam mirch|non[- ]?spicy|light)\b/i.test(newPref);
+    const wantsCheaper = /\b(cheaper|less expensive|budget|lower price|sasta)\b/i.test(newPref);
+    const cleanTargetName = newPref
+      .replace(/\b(less spicy|milder|mild|not spicy|cheaper|dish|item|option|instead|please)\b/gi, '')
+      .trim();
+
+    let candidates = menuRes.dishes.filter((d) => d.id !== targetItem.dish_id && d.safe_for_user);
+    if (wantsLessSpicy) {
+      candidates = candidates
+        .filter((d) => d.spice_level < oldSpice)
+        .sort((a, b) => a.spice_level - b.spice_level || b.rating - a.rating || a.price_paise - b.price_paise);
+    } else if (wantsCheaper) {
+      candidates = candidates
+        .filter((d) => d.price_paise < targetItem.unit_price_paise)
+        .sort((a, b) => a.price_paise - b.price_paise || b.rating - a.rating);
+    } else if (cleanTargetName.length >= 2) {
+      const named = candidates.filter((d) => d.name.toLowerCase().includes(cleanTargetName));
+      if (named.length > 0) {
+        candidates = named.sort((a, b) => b.rating - a.rating || a.price_paise - b.price_paise);
+      } else {
+        candidates = [];
+      }
+    } else {
+      candidates = candidates.sort((a, b) => b.rating - a.rating || a.price_paise - b.price_paise);
+    }
+
+    const replacement = candidates[0];
+    if (!replacement) {
+      return {
+        reply: `I could not find a safer ${wantsLessSpicy ? 'less spicy ' : wantsCheaper ? 'cheaper ' : ''}alternative to **${targetItem.name}** at **${currentCart.restaurant.name}** that matches your diet and allergen rules. Would you like to keep **${targetItem.name}** or try a different restaurant?`,
+        needsClarification: true,
+        refusedOrAlternative: true
+      };
+    }
+
+    let removedOld = false;
+    try {
+      await traceCall('add_to_cart', { dish_id: targetItem.dish_id, quantity: 0 }, () =>
+        deps.cart.addToCart(user, {
+          dishId: targetItem.dish_id,
+          quantity: 0,
+          enforceHours: deps.enforceHours
+        })
+      );
+      removedOld = true;
+      await traceCall('add_to_cart', { dish_id: replacement.id, quantity: targetItem.quantity }, () =>
+        deps.cart.addToCart(user, {
+          dishId: replacement.id,
+          quantity: targetItem.quantity,
+          ignoreBudgetCheck: false,
+          enforceHours: deps.enforceHours
+        })
+      );
+      const preview = await traceCall('preview_order', {}, () =>
+        deps.orders.previewOrder(user, { enforceHours: deps.enforceHours })
+      );
+      const oldSpiceLabel = oldDish ? ` (spice ${oldDish.spice_level}/5)` : '';
+      return {
+        reply: `Swapped **${targetItem.quantity}× ${targetItem.name}**${oldSpiceLabel} for **${targetItem.quantity}× ${replacement.name}** (spice ${replacement.spice_level}/5, ₹${replacement.price_inr} each) from **${preview.restaurant_name}**. Updated total: **₹${preview.total_inr}** (ETA ${preview.eta_minutes} min).${preview.requires_second_confirm ? ' Because this exceeds ₹2,000, a second confirmation is required.' : ' Fresh preview ready — please explicitly confirm to place this order.'}`,
+        pendingPreview: preview,
+        needsConfirmation: true,
+        needsSecondConfirmation: preview.requires_second_confirm
+      };
+    } catch (err) {
+      if (removedOld) {
+        // Best-effort rollback so a failed replacement (e.g. budget/ETA limit) never silently empties the cart.
+        try {
+          await deps.cart.addToCart(user, {
+            dishId: targetItem.dish_id,
+            quantity: targetItem.quantity,
+            ignoreBudgetCheck: true,
+            enforceHours: deps.enforceHours
+          });
+        } catch {
+          // Ignore rollback failure and surface the original domain error
+        }
+      }
+      return {
+        reply: err instanceof DomainError ? err.message : 'Could not swap the item safely. Your cart was not replaced.',
+        refusedOrAlternative: true
+      };
+    }
   }
 
   // "make it two" handling

@@ -331,9 +331,10 @@ export function createApiRouter(params: {
 
   router.get('/restaurants/:id/menu', requireAuth, async (req, res, next) => {
     try {
+      // Never expose unsafe dishes on the public REST menu endpoint, regardless of query params.
       const result = await deps.catalog.getMenu(req.auth!.user, String(req.params.id), {
         query: typeof req.query.q === 'string' ? req.query.q : undefined,
-        includeUnsafe: req.query.include_unsafe === 'true',
+        includeUnsafe: false,
         enforceHours: deps.enforceHours
       });
       res.json({ ok: true, ...result });
@@ -345,7 +346,7 @@ export function createApiRouter(params: {
   // ---- Cart ----
   router.get('/cart', requireAuth, async (req, res, next) => {
     try {
-      const cart = await deps.cart.getCartView(req.auth!.user);
+      const cart = await deps.cart.getCartView(req.auth!.user, deps.enforceHours);
       res.json({ ok: true, cart });
     } catch (err) {
       next(err);
@@ -375,7 +376,7 @@ export function createApiRouter(params: {
 
   router.delete('/cart', requireAuth, requireCsrf, async (req, res, next) => {
     try {
-      const cart = await deps.cart.clearCart(req.auth!.user);
+      const cart = await deps.cart.clearCart(req.auth!.user, deps.enforceHours);
       res.json({ ok: true, cart });
     } catch (err) {
       next(err);
