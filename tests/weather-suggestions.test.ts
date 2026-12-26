@@ -2,7 +2,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createTestContext, createTestUser, type TestContext } from './helpers.js';
 import { FrozenClock } from '../src/clock.js';
-import { WeatherService, classifyWeatherCondition } from '../src/domain/weather.js';
+import {
+  DEFAULT_WEATHER_TIMEOUT_MS,
+  WeatherService,
+  classifyWeatherCondition,
+  type WeatherFailureLog
+} from '../src/domain/weather.js';
 import { createApp } from '../src/app.js';
 
 function makeMeteoResponse(overrides?: {
@@ -205,5 +210,77 @@ describe('Optional Bonus: Open-Meteo Weather-Aware Suggestions (isolated, zero-r
       .send({ diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500 });
     expect(evalTok.status).toBe(200);
     expect(Object.keys(evalTok.body)).toEqual(['token']);
+  });
+
+  it('uses an 8s default timeout, accepts full real Open-Meteo payload, skips invalid coords, and emits sanitized failure logs', async () => {
+    expect(DEFAULT_WEATHER_TIMEOUT_MS).toBe(8000);
+
+    // 1. Exact payload shape returned live by api.open-meteo.com
+    const realPayload = {
+      latitude: 12.970123,
+      longitude: 77.56364,
+      generationtime_ms: 0.10538,
+      utc_offset_seconds: 19800,
+      timezone: 'Asia/Kolkata',
+      timezone_abbreviation: 'GMT+5:30',
+      elevation: 910.0,
+      current_units: { time: 'iso8601', interval: 'seconds', temperature_2m: '°C', precipitation: 'mm', weather_code: 'wmo code' },
+      current: { time: '2026-12-26T18:30', interval: 900, temperature_2m: 26.5, precipitation: 0.0, weather_code: 3 },
+      hourly_units: { time: 'iso8601', precipitation_probability: '%' },
+      hourly: { time: ['2026-12-26T18:00', '2026-12-26T19:00', '2026-12-26T20:00'], precipitation_probability: [2, 2, 2] }
+    };
+    const fetchOk = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(JSON.stringify(realPayload), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    );
+    const okWs = new WeatherService({ fetchFn: fetchOk, clock: ctx.clock });
+    const snap = await okWs.getCurrentWeather({ lat: 12.9716, lng: 77.5946 });
+    expect(snap).not.toBeNull();
+    expect(snap?.temperature_c).toBe(26.5);
+    expect(snap?.precipitation_mm).toBe(0);
+    expect(snap?.next_3h_precip_prob_pct).toBe(2);
+    expect(snap?.weather_code).toBe(3);
+    expect(snap?.condition).toBe('normal');
+    expect(fetchOk).toHaveBeenCalledWith(
+      expect.stringContaining('timezone=Asia%2FKolkata'),
+      expect.objectContaining({ headers: { Accept: 'application/json' } })
+    );
+
+    // 2. Invalid coordinates must never call fetch
+    const fetchInvalid = vi.fn<typeof globalThis.fetch>();
+    const invalidWs = new WeatherService({ fetchFn: fetchInvalid, clock: ctx.clock });
+    expect(await invalidWs.getCurrentWeather({ lat: Number.NaN, lng: 77.59 })).toBeNull();
+    expect(await invalidWs.getCurrentWeather({ lat: 12.97, lng: Number.POSITIVE_INFINITY })).toBeNull();
+    expect(fetchInvalid).not.toHaveBeenCalled();
+
+    // 3. Sanitized failure logging across timeout, http_error, schema_invalid, network_error
+    const logs: WeatherFailureLog[] = [];
+    const onFailure = (info: WeatherFailureLog) => logs.push(info);
+
+    const slowFetch = vi.fn<typeof globalThis.fetch>().mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        })
+    );
+    await new WeatherService({ fetchFn: slowFetch, clock: ctx.clock, timeoutMs: 25, onFailure }).getCurrentWeather({ lat: 12.97, lng: 77.59 });
+    await new WeatherService({
+      fetchFn: vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response('err', { status: 503 })),
+      clock: ctx.clock,
+      onFailure
+    }).getCurrentWeather({ lat: 19.07, lng: 72.87 });
+    await new WeatherService({
+      fetchFn: vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response('{"unexpected":true}', { status: 200 })),
+      clock: ctx.clock,
+      onFailure
+    }).getCurrentWeather({ lat: 28.61, lng: 77.21 });
+    await new WeatherService({
+      fetchFn: vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error('ENOTFOUND')),
+      clock: ctx.clock,
+      onFailure
+    }).getCurrentWeather({ lat: 13.08, lng: 80.27 });
+
+    expect(logs.map((l) => l.reason)).toEqual(['timeout', 'http_error', 'schema_invalid', 'network_error']);
+    expect(logs[1]?.status).toBe(503);
+    expect(logs[0]?.detail).toBe('exceeded_25ms');
   });
 });

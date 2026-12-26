@@ -157,11 +157,17 @@ export function createApp(
   );
 
   // Additive optional bonus routes (feature-flagged, zero DB migrations, graceful fallback)
+  const rawWeatherTimeout = Number(process.env.WEATHER_TIMEOUT_MS);
+  const weatherTimeoutMs =
+    Number.isFinite(rawWeatherTimeout) && rawWeatherTimeout >= 1000 && rawWeatherTimeout <= 15000
+      ? Math.round(rawWeatherTimeout)
+      : undefined;
   const weatherService =
     options?.weatherService ??
     new WeatherService({
       clock,
-      enabled: process.env.ENABLE_WEATHER_SUGGESTIONS !== 'false'
+      enabled: process.env.ENABLE_WEATHER_SUGGESTIONS !== 'false',
+      timeoutMs: weatherTimeoutMs
     });
   app.use(
     '/api',
