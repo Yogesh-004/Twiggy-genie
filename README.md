@@ -141,8 +141,8 @@ Executed directly against `https://twiggy-genie-pink-iota.vercel.app` using `POS
 - **Live Frontend (Vercel):** https://twiggy-genie-pink-iota.vercel.app (Saffron Table editorial UI with Fraunces typography, Plus Jakarta Sans body, custom studio food photography in `web/public/images/`, and dynamic `Asia/Kolkata` meal-period hero headline via `src/clock.ts`).
 - **Good-to-have & Bonus features live:**
   - **G1:** Streaming chat replies over SSE (`POST /api/chat/stream`) with live readable tool-call traces.
-  - **G2:** Preference memory from real past orders (`"your usual"`).
-  - **G3:** Live order tracking pushed directly into the chat confirmation card via SSE (`EventSource('/api/orders/:id/stream')`).
+  - **G2 (Partial):** Preference memory from real past orders (`"your usual"`) works in deterministic-fallback mode (covered in `tests/idempotency.test.ts`), but live LLM mode does not yet expose a past-orders lookup tool so `"my usual"` asks for a restaurant/dish instead of recalling the order.
+  - **G3 (Verified Live):** Live order tracking pushed directly into the chat confirmation card via SSE (`EventSource('/api/orders/:id/stream')`) — verified `PLACED → ACCEPTED → PREPARING` with the `LIVE` badge without page refresh.
   - **Bonus:** Voice input (`en-IN` `SpeechRecognition`) & speech output (`speechSynthesis`), Hinglish understanding, IST (`Asia/Kolkata`) time-of-day hero & dish suggestions, and **Weather-Aware Suggestions** (`GET /api/suggestions/weather`, Open-Meteo primary with automatic free MET Norway `api.met.no` fallback on Render shared-IP `HTTP 429` and 10-min cooldown).
 - Run locally with `pnpm dev` and `pnpm dev:web` to preview Login, Signup (`All cuisines`, `Vegetarian`, `Vegan`, `Eggetarian`, `Non-vegetarian`, `Jain` + `None` & 7 allergen toggles), Explore (distinct dish variant labels like `Option 1 · D1651`), streaming Genie Chat, Cart, Live Order Tracker, and Profile & MCP Token Manager.
 
