@@ -11,8 +11,8 @@ flowchart LR
   Eval["Eval Harness (pnpm eval)"] --> Agent
 
   Agent --> Gate{"Approval Controller"}
-  Gate -->|Explicit 1x / 2x Confirm| Orders["OrderService (Transactional)"]
-  Gate -->|Safe Tools Only (No place_order)| LLM["Gemini Free Tier (MODEL_ID) / Fallback"]
+  Gate -->|"Explicit 1x / 2x Confirm"| Orders["OrderService (Transactional)"]
+  Gate -->|"Safe Tools Only (No place_order)"| LLM["Gemini Free Tier (MODEL_ID) / Fallback"]
 
   LLM --> Domain["Deterministic Domain Engine"]
   REST --> Domain
