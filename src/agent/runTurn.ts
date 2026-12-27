@@ -573,6 +573,27 @@ export async function runTurn(
     }
   }
 
+  // G2: Deterministic "your usual" preference memory — works identically in live LLM
+  // and fallback modes using real persisted orders. Never auto-adds or auto-orders.
+  const preIntent = parseNaturalIntent(message);
+  if (preIntent.isUsualRequest) {
+    const past = await traceCall('list_past_orders', {}, () => deps.orders.listOrders(user.id));
+    const last = past[0];
+    if (!last) {
+      return finalize({
+        reply: 'You have no past orders yet, so there is no "usual" to replay. What are you in the mood for?',
+        mode: 'deterministic-fallback',
+        needsClarification: true
+      });
+    }
+    const usualItems = last.items.map((i) => `${i.quantity}× ${i.name}`).join(', ');
+    return finalize({
+      reply: `Your usual from **${last.restaurant_name}**: ${usualItems} (₹${last.total_inr}). Shall I add these to your cart again?`,
+      mode: 'deterministic-fallback',
+      needsClarification: true
+    });
+  }
+
   // =========================================================================
   // 2. LIVE LLM AGENT (if free-tier key configured; NO place_order tool!)
   // =========================================================================
