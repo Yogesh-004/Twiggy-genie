@@ -194,10 +194,20 @@ export async function refreshCsrfToken(): Promise<string | null> {
   return csrfRefreshPromise;
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}, _csrfRetried = false): Promise<T> {
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function apiFetch<T>(
+  path: string,
+  init: RequestInit = {},
+  _csrfRetried = false,
+  _wakeRetriesLeft = 3
+): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase();
   const isStateChanging = !['GET', 'HEAD', 'OPTIONS'].includes(method);
   const needsCsrf = isStateChanging && !isAuthBootstrapPath(path);
+  const canRetryWake = !isStateChanging && _wakeRetriesLeft > 0;
 
   if (needsCsrf && !csrfToken) {
     await refreshCsrfToken();
@@ -221,12 +231,20 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}, _csrfRet
   } catch (err) {
     // Network-level rejection (e.g. proxy 502 with no CORS headers while Render wakes the service)
     if (err instanceof TypeError) {
+      if (canRetryWake) {
+        await sleepMs(4000);
+        return apiFetch<T>(path, init, _csrfRetried, _wakeRetriesLeft - 1);
+      }
       throw new Error(SERVER_WAKING_MESSAGE);
     }
     throw err;
   }
 
   if (res.status === 502 || res.status === 503 || res.status === 504) {
+    if (canRetryWake) {
+      await sleepMs(4000);
+      return apiFetch<T>(path, init, _csrfRetried, _wakeRetriesLeft - 1);
+    }
     throw new Error(SERVER_WAKING_MESSAGE);
   }
 

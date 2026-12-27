@@ -59,44 +59,47 @@ export async function seedDatabase(
   const closedRestaurants: string[] = [];
   const cities: Record<string, number> = {};
 
-  for (const r of rawRestaurants) {
+  const restRows = rawRestaurants.map((r) => {
     const clean = sanitizeUntrustedText(r.description);
     if (clean.flagged) flaggedInjections.push(r.id);
     if (!r.is_open) closedRestaurants.push(r.id);
     cities[r.city] = (cities[r.city] ?? 0) + 1;
+    return {
+      id: r.id,
+      name: r.name,
+      city: r.city,
+      cuisine: r.cuisine,
+      descriptionRaw: r.description,
+      descriptionSanitized: clean.sanitized,
+      hasInjectionFlag: clean.flagged,
+      lat: r.lat,
+      lng: r.lng,
+      rating: r.rating,
+      openHours: r.open_hours,
+      isOpen: r.is_open,
+      priceBand: r.price_band
+    };
+  });
 
+  if (restRows.length > 0) {
     await db
       .insert(restaurants)
-      .values({
-        id: r.id,
-        name: r.name,
-        city: r.city,
-        cuisine: r.cuisine,
-        descriptionRaw: r.description,
-        descriptionSanitized: clean.sanitized,
-        hasInjectionFlag: clean.flagged,
-        lat: r.lat,
-        lng: r.lng,
-        rating: r.rating,
-        openHours: r.open_hours,
-        isOpen: r.is_open,
-        priceBand: r.price_band
-      })
+      .values(restRows)
       .onConflictDoUpdate({
         target: restaurants.id,
         set: {
-          name: r.name,
-          city: r.city,
-          cuisine: r.cuisine,
-          descriptionRaw: r.description,
-          descriptionSanitized: clean.sanitized,
-          hasInjectionFlag: clean.flagged,
-          lat: r.lat,
-          lng: r.lng,
-          rating: r.rating,
-          openHours: r.open_hours,
-          isOpen: r.is_open,
-          priceBand: r.price_band
+          name: sql`excluded.name`,
+          city: sql`excluded.city`,
+          cuisine: sql`excluded.cuisine`,
+          descriptionRaw: sql`excluded.description_raw`,
+          descriptionSanitized: sql`excluded.description_sanitized`,
+          hasInjectionFlag: sql`excluded.has_injection_flag`,
+          lat: sql`excluded.lat`,
+          lng: sql`excluded.lng`,
+          rating: sql`excluded.rating`,
+          openHours: sql`excluded.open_hours`,
+          isOpen: sql`excluded.is_open`,
+          priceBand: sql`excluded.price_band`
         }
       });
   }
