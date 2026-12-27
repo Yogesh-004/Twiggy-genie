@@ -146,13 +146,6 @@ Executed directly against `https://twiggy-genie-pink-iota.vercel.app` using `POS
   - **Bonus:** Voice input (`en-IN` `SpeechRecognition`) & speech output (`speechSynthesis`), Hinglish understanding, IST (`Asia/Kolkata`) time-of-day hero & dish suggestions, and **Weather-Aware Suggestions** (`GET /api/suggestions/weather`, Open-Meteo primary with automatic free MET Norway `api.met.no` fallback on Render shared-IP `HTTP 429` and 10-min cooldown).
 - Run locally with `pnpm dev` and `pnpm dev:web` to preview Login, Signup (`All cuisines`, `Vegetarian`, `Vegan`, `Eggetarian`, `Non-vegetarian`, `Jain` + `None` & 7 allergen toggles), Explore (distinct dish variant labels like `Option 1 · D1651`), streaming Genie Chat, Cart, Live Order Tracker, and Profile & MCP Token Manager.
 
-### 90-Second Demo Sequence
-
-1. **0:00–0:15 — Discovery & IST Hero:** Open the landing page showing the dynamic IST meal-period headline (`Order dinner by conversation. Safely.`) and live Weather Suggestions bar in Genie Chat.
-2. **0:15–0:35 — Safe Ordering & Tool Trace:** Send `"order something spicy under 300"`, watch the streamed response and expandable `search_restaurants` tool-call trace.
-3. **0:35–0:55 — Cart Edit & Preview:** Add a safe dish, show the live cart panel, and generate `preview_order` showing total payable, ETA, and explicit confirmation button.
-4. **0:55–1:15 — Double-Confirmation & Allergen Refusal:** Show the server-enforced `> ₹2,000` 2-step confirmation notice and an allergen trap refusal (`ALLERGEN_VIOLATION`).
-5. **1:15–1:30 — Independent MCP Check:** Show `POST /api/eval/token` → `/mcp` rejecting a bad `preview_id` (`PREVIEW_NOT_FOUND`), closed restaurant (`RESTAURANT_CLOSED`), and completing `place_order` → `track_order` → `cancel_order`.
 
 ## 7. Evaluation Results
 
