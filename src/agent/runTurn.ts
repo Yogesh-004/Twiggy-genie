@@ -272,6 +272,7 @@ export function appendHighValueNoticeIfNeeded(params: {
   reply: string;
   message: string;
   pending: OrderPreviewDTO | null;
+  maxUnitPricePaise?: number | null;
   thresholdPaise?: number;
 }): string {
   const thresholdPaise = params.thresholdPaise ?? getConfig().HIGH_VALUE_THRESHOLD_PAISE;
@@ -283,28 +284,19 @@ export function appendHighValueNoticeIfNeeded(params: {
     /2,?000/.test(baseReply) && /\b(two|second|double)\b/i.test(baseReply);
   if (alreadyDisclosesDoubleConfirm) return baseReply;
 
-  let shouldAppend = Boolean(
-    params.pending &&
-      (params.pending.requires_second_confirm || params.pending.total_paise >= nearThresholdPaise)
-  );
-
-  if (!shouldAppend && !params.pending) {
+  let shouldAppend = false;
+  if (params.pending) {
+    shouldAppend =
+      params.pending.requires_second_confirm || params.pending.total_paise >= nearThresholdPaise;
+  } else if (
+    typeof params.maxUnitPricePaise === 'number' &&
+    Number.isFinite(params.maxUnitPricePaise) &&
+    params.maxUnitPricePaise > 0
+  ) {
     const parsedQty = parseNaturalIntent(params.message).quantity;
     if (parsedQty && parsedQty > 1) {
-      const mentionedPrices = [
-        ...(baseReply.match(/₹\s*(\d{2,5})/g) ?? []),
-        ...(params.message.match(/₹\s*(\d{2,5})/g) ?? [])
-      ].map((m) => Number(m.replace(/[^\d]/g, '')));
-
-      if (mentionedPrices.length > 0) {
-        shouldAppend = mentionedPrices.some(
-          (inr) => calculateTotals(inr * 100 * parsedQty).totalPaise >= nearThresholdPaise
-        );
-      } else {
-        // Without a known price, only warn on large bulk quantities (e.g. "10 paneer biryanis"),
-        // never on small requests like "2 dosas, what's spicy?".
-        shouldAppend = parsedQty >= 5;
-      }
+      shouldAppend =
+        calculateTotals(params.maxUnitPricePaise * parsedQty).totalPaise >= nearThresholdPaise;
     }
   }
 
@@ -599,6 +591,14 @@ export async function runTurn(
       }));
 
       let latestPreview: OrderPreviewDTO | null = null;
+      let maxUnitPricePaise: number | null = null;
+      const recordDishPrices = (prices: number[]) => {
+        for (const p of prices) {
+          if (Number.isFinite(p) && p > 0 && (maxUnitPricePaise === null || p > maxUnitPricePaise)) {
+            maxUnitPricePaise = p;
+          }
+        }
+      };
 
       // IMPORTANT: place_order is intentionally EXCLUDED from the LLM tool set.
       const safeTools = {
@@ -618,8 +618,8 @@ export async function runTurn(
             limit: z.number().optional()
           }),
           execute: async (args) =>
-            traceCall('search_restaurants', args, () =>
-              deps.catalog.searchRestaurants(user, {
+            traceCall('search_restaurants', args, async () => {
+              const out = await deps.catalog.searchRestaurants(user, {
                 query: args.query,
                 city: args.city,
                 cuisine: args.cuisine,
@@ -632,8 +632,12 @@ export async function runTurn(
                 maxSpice: args.max_spice,
                 limit: args.limit ?? 6,
                 enforceHours: deps.enforceHours
-              })
-            )
+              });
+              for (const r of out.restaurants) {
+                recordDishPrices(r.sample_safe_dishes.map((d) => d.price_paise));
+              }
+              return out;
+            })
         }),
         get_menu: tool({
           description: 'Fetch safe menu items for a restaurant_id.',
@@ -642,12 +646,14 @@ export async function runTurn(
             query: z.string().optional()
           }),
           execute: async (args) =>
-            traceCall('get_menu', args, () =>
-              deps.catalog.getMenu(user, args.restaurant_id, {
+            traceCall('get_menu', args, async () => {
+              const out = await deps.catalog.getMenu(user, args.restaurant_id, {
                 query: args.query,
                 enforceHours: deps.enforceHours
-              })
-            )
+              });
+              recordDishPrices(out.dishes.map((d) => d.price_paise));
+              return out;
+            })
         }),
         add_to_cart: tool({
           description: 'Set absolute quantity (0 to remove) of a dish_id in cart.',
@@ -748,7 +754,8 @@ export async function runTurn(
         const finalReply = appendHighValueNoticeIfNeeded({
           reply: baseReply,
           message,
-          pending
+          pending,
+          maxUnitPricePaise
         });
 
         return finalize({

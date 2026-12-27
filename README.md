@@ -66,11 +66,15 @@ curl -X POST http://localhost:4000/api/tokens \
 
 ## 5. MCP Client Configuration
 
+### Cursor
+
+Add to `~/.cursor/mcp.json` (or `.cursor/mcp.json`):
+
 ```json
 {
   "mcpServers": {
     "twiggy-genie": {
-      "url": "http://localhost:4000/mcp",
+      "url": "https://twiggy-genie-pink-iota.vercel.app/mcp",
       "headers": {
         "Authorization": "Bearer <YOUR_BEARER_TOKEN>"
       }
@@ -78,6 +82,34 @@ curl -X POST http://localhost:4000/api/tokens \
   }
 }
 ```
+
+### Claude Desktop
+
+Add to `claude_desktop_config.json` (requires Node.js / `npx`):
+
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://twiggy-genie-pink-iota.vercel.app/mcp",
+        "--header",
+        "Authorization: Bearer <YOUR_BEARER_TOKEN>"
+      ]
+    }
+  }
+}
+```
+
+### MCP Inspector
+
+1. Run `npx @modelcontextprotocol/inspector`.
+2. Set **Transport Type** to **Streamable HTTP**.
+3. Set **URL** to `https://twiggy-genie-pink-iota.vercel.app/mcp`.
+4. Add header **`Authorization`** = **`Bearer <YOUR_BEARER_TOKEN>`**, then click **Connect** and run **List Tools**.
 
 Exposed tools (exact required names):
 1. `search_restaurants` (read-only)

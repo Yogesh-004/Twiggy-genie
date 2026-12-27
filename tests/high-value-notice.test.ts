@@ -1,49 +1,51 @@
 import { describe, expect, it } from 'vitest';
 import { appendHighValueNoticeIfNeeded } from '../src/agent/runTurn.js';
 
-describe('Server-side high-value double-confirmation notice (Intent #5)', () => {
+describe('Server-side high-value double-confirmation notice (structured data only)', () => {
   const thresholdPaise = 200_000; // ₹2,000
 
-  it('appends the ₹2,000 double-confirmation notice for "10 paneer biryanis" in Pune even when the model omits it', () => {
+  it('(a) appends the ₹2,000 double-confirmation notice for "order 10 paneer biryanis" in Pune from tool unit price', () => {
     const out = appendHighValueNoticeIfNeeded({
       reply:
-        "I couldn't find Paneer Biryani in Pune. Closest options: Veg Pulao (₹240), Dal Tadka (₹210).",
+        "I couldn't find Paneer Biryani in Pune. Closest options: Veg Pulao, Dal Tadka.",
       message: 'order 10 paneer biryanis for the office',
       pending: null,
+      maxUnitPricePaise: 24_000, // ₹240 × 10 = ₹2,400 >= ₹1,700
       thresholdPaise
     });
     expect(out).toContain('2,000');
     expect(out.toLowerCase()).toMatch(/two|second|double/);
   });
 
-  it('appends the notice for bulk quantity even when no price is mentioned in the reply', () => {
+  it('(b) does NOT append the notice for "yes, but make it three" with an ₹816 total in reply text', () => {
     const out = appendHighValueNoticeIfNeeded({
-      reply: 'Pune does not have any Biryani restaurants right now.',
-      message: 'order 10 paneer biryanis for the office',
+      reply:
+        'Three portions of Mysore Masala Dosa (Regular) (D2114, ₹272 each) would total ₹816, which exceeds your ₹300 budget.',
+      message: 'yes, but make it three',
       pending: null,
-      thresholdPaise
-    });
-    expect(out).toContain('2,000');
-  });
-
-  it('does NOT append the notice for "2 dosas for about ₹150" (false-positive guard)', () => {
-    const out = appendHighValueNoticeIfNeeded({
-      reply: 'Here are 2 Masala Dosas at ₹150 each (total ₹300). Would you like to preview?',
-      message: '2 dosas for about ₹150',
-      pending: null,
+      maxUnitPricePaise: 27_200, // ₹272 × 3 = ₹816 < ₹1,700
       thresholdPaise
     });
     expect(out).not.toContain('2,000');
     expect(out).not.toContain('double');
   });
 
-  it('does NOT append the notice for "2 dosas, what\'s spicy?" when no price is mentioned', () => {
-    const out = appendHighValueNoticeIfNeeded({
-      reply: 'Try Mysore Masala Dosa or Pepper Dosa for a spicy option.',
-      message: "2 dosas, what's spicy?",
+  it('(c) does NOT append the notice for "2 dosas" (low structured total or no price data)', () => {
+    const withPrice = appendHighValueNoticeIfNeeded({
+      reply: 'Here are 2 Masala Dosas at ₹150 each (total ₹300).',
+      message: '2 dosas',
       pending: null,
+      maxUnitPricePaise: 15_000, // ₹150 × 2 = ₹300 < ₹1,700
       thresholdPaise
     });
-    expect(out).not.toContain('2,000');
+    const withoutPrice = appendHighValueNoticeIfNeeded({
+      reply: 'Try Mysore Masala Dosa or Pepper Dosa.',
+      message: '2 dosas',
+      pending: null,
+      maxUnitPricePaise: null,
+      thresholdPaise
+    });
+    expect(withPrice).not.toContain('2,000');
+    expect(withoutPrice).not.toContain('2,000');
   });
 });
