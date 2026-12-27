@@ -31,7 +31,7 @@ Key guarantees:
 External evaluators can mint a fresh isolated user + Bearer token with **no browser signup required**:
 
 ```bash
-curl -X POST http://localhost:4000/api/eval/token \
+curl -X POST https://twiggy-genie-pink-iota.vercel.app/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{
     "diet": "veg",
@@ -276,3 +276,8 @@ pnpm run build          # Production API + Vite frontend builds
 - Some cities (Pune, Bengaluru, Delhi) have no Biryani restaurants in `twiggy_genie_v1/`.
 - Live LLM eval runs require a free Google AI Studio API key (`GOOGLE_GENERATIVE_AI_API_KEY`); without it, the app runs transparently in `deterministic-fallback` mode.
 - Cloud deployment requires external Neon, Render, and Vercel credentials. Free-tier notes: Render Free spins down after 15 min idle (~30–60 s cold start); Neon Free persists indefinitely (1 GB storage, 100 CU-hrs/mo, scales to zero after 5 min); Vercel Hobby is non-commercial.
+
+## 15. AI Usage Log
+
+- **Product AI usage:** Uses Google AI Studio free-tier Gemini (`MODEL_ID`, default `gemini-3.5-flash-lite`) via the Vercel AI SDK for natural-language understanding and safe tool calling (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `track_order`, `cancel_order`). `place_order` is intentionally excluded from the LLM tool set. When the API key is absent or hits free-tier rate limits/timeouts, the backend falls back transparently to a deterministic rule engine (`mode: "deterministic-fallback"`). All dietary, allergen, budget, ETA, and confirmation-gate decisions execute deterministically in `src/domain/`, never in prompts alone.
+- **Development AI usage:** AI coding assistance was used during architecture planning, TypeScript/React implementation, security test authoring, documentation review, and production debugging. All generated code, schema changes, security rules, evaluation results, and live deployments were verified against actual test runs, PostgreSQL state, and live HTTP/MCP responses before submission.
